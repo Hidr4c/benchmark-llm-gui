@@ -52,7 +52,12 @@ pub fn render_tutorial_view(
 
             ui.add_space(14.0);
 
-            // 2. Guide Section: Table & Columns Architecture
+            // 2. Complete App Workflow & v1.2+ Features Guide (8 Tabs)
+            crate::presentation::components::tutorial_features_guide::render_app_map_and_new_features_guide(ui, active_tab, lang);
+
+            ui.add_space(14.0);
+
+            // 3. Guide Section: Table & Columns Architecture
             render_columns_guide(ui, active_tab, lang);
 
             ui.add_space(14.0);
@@ -109,7 +114,7 @@ fn render_hero_banner(ui: &mut egui::Ui, tour_state: &mut TourState, lang: Langu
             }
 
             ui.add_space(4.0);
-            ui.label(egui::RichText::new(t.tut_hero_desc).color(ThemeTokens::TEXT_SECONDARY).size(12.0));
+            ui.add(egui::Label::new(egui::RichText::new(t.tut_hero_desc).color(ThemeTokens::TEXT_SECONDARY).size(12.0)).wrap());
         });
 }
 
@@ -124,7 +129,7 @@ fn render_columns_guide(ui: &mut egui::Ui, active_tab: &mut AppTab, lang: Langua
         .inner_margin(12.0)
         .rounding(8.0)
         .show(ui, |ui| {
-            ui.horizontal(|ui| {
+            ui.horizontal_wrapped(|ui| {
                 ui.label(egui::RichText::new(format!(" {}", guide.table_guide_title)).size(14.5).color(ThemeTokens::CYAN_EDGE).strong());
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     if ui.button(egui::RichText::new(format!("{} >", guide.btn_try_cols)).color(ThemeTokens::CYAN_EDGE).strong().size(11.5)).clicked() {
@@ -133,23 +138,20 @@ fn render_columns_guide(ui: &mut egui::Ui, active_tab: &mut AppTab, lang: Langua
                 });
             });
             ui.add_space(2.0);
-            ui.label(egui::RichText::new(guide.table_guide_desc).color(ThemeTokens::TEXT_MUTED).size(11.5));
+            ui.add(egui::Label::new(egui::RichText::new(guide.table_guide_desc).color(ThemeTokens::TEXT_MUTED).size(11.5)).wrap());
             ui.add_space(8.0);
 
-            if avail_w < 780.0 {
-                render_subcard(ui, avail_w - 32.0, guide.col_essential_badge, ThemeTokens::CYAN_EDGE, guide.col_essential_desc);
+            if avail_w < 840.0 {
+                render_subcard(ui, guide.col_essential_badge, ThemeTokens::CYAN_EDGE, guide.col_essential_desc);
                 ui.add_space(6.0);
-                render_subcard(ui, avail_w - 32.0, guide.col_adv_badge, ThemeTokens::GOLD_5090, guide.col_adv_desc);
+                render_subcard(ui, guide.col_adv_badge, ThemeTokens::GOLD_5090, guide.col_adv_desc);
                 ui.add_space(6.0);
-                render_subcard(ui, avail_w - 32.0, guide.col_raw_badge, ThemeTokens::SUCCESS, guide.col_raw_desc);
+                render_subcard(ui, guide.col_raw_badge, ThemeTokens::SUCCESS, guide.col_raw_desc);
             } else {
-                let col_w = ((avail_w - 40.0) / 3.0 - 20.0).max(160.0);
-                ui.horizontal(|ui| {
-                    render_subcard(ui, col_w, guide.col_essential_badge, ThemeTokens::CYAN_EDGE, guide.col_essential_desc);
-                    ui.add_space(8.0);
-                    render_subcard(ui, col_w, guide.col_adv_badge, ThemeTokens::GOLD_5090, guide.col_adv_desc);
-                    ui.add_space(8.0);
-                    render_subcard(ui, col_w, guide.col_raw_badge, ThemeTokens::SUCCESS, guide.col_raw_desc);
+                ui.columns(3, |cols| {
+                    render_subcard(&mut cols[0], guide.col_essential_badge, ThemeTokens::CYAN_EDGE, guide.col_essential_desc);
+                    render_subcard(&mut cols[1], guide.col_adv_badge, ThemeTokens::GOLD_5090, guide.col_adv_desc);
+                    render_subcard(&mut cols[2], guide.col_raw_badge, ThemeTokens::SUCCESS, guide.col_raw_desc);
                 });
             }
         });
@@ -176,23 +178,20 @@ fn render_filters_guide(ui: &mut egui::Ui, active_tab: &mut AppTab, filters: &mu
                 });
             });
             ui.add_space(2.0);
-            ui.label(egui::RichText::new(guide.filters_guide_desc).color(ThemeTokens::TEXT_MUTED).size(11.5));
+            ui.add(egui::Label::new(egui::RichText::new(guide.filters_guide_desc).color(ThemeTokens::TEXT_MUTED).size(11.5)).wrap());
             ui.add_space(8.0);
 
-            if avail_w < 780.0 {
-                render_subcard(ui, avail_w - 32.0, guide.filter_ram_title, ThemeTokens::CYAN_EDGE, guide.filter_ram_desc);
+            if avail_w < 840.0 {
+                render_subcard(ui, guide.filter_ram_title, ThemeTokens::CYAN_EDGE, guide.filter_ram_desc);
                 ui.add_space(6.0);
-                render_subcard(ui, avail_w - 32.0, guide.filter_rel_title, ThemeTokens::SUCCESS, guide.filter_rel_desc);
+                render_subcard(ui, guide.filter_rel_title, ThemeTokens::SUCCESS, guide.filter_rel_desc);
                 ui.add_space(6.0);
-                render_subcard(ui, avail_w - 32.0, guide.filter_license_title, ThemeTokens::GOLD_5090, guide.filter_license_desc);
+                render_subcard(ui, guide.filter_license_title, ThemeTokens::GOLD_5090, guide.filter_license_desc);
             } else {
-                let col_w = ((avail_w - 40.0) / 3.0 - 20.0).max(160.0);
-                ui.horizontal(|ui| {
-                    render_subcard(ui, col_w, guide.filter_ram_title, ThemeTokens::CYAN_EDGE, guide.filter_ram_desc);
-                    ui.add_space(8.0);
-                    render_subcard(ui, col_w, guide.filter_rel_title, ThemeTokens::SUCCESS, guide.filter_rel_desc);
-                    ui.add_space(8.0);
-                    render_subcard(ui, col_w, guide.filter_license_title, ThemeTokens::GOLD_5090, guide.filter_license_desc);
+                ui.columns(3, |cols| {
+                    render_subcard(&mut cols[0], guide.filter_ram_title, ThemeTokens::CYAN_EDGE, guide.filter_ram_desc);
+                    render_subcard(&mut cols[1], guide.filter_rel_title, ThemeTokens::SUCCESS, guide.filter_rel_desc);
+                    render_subcard(&mut cols[2], guide.filter_license_title, ThemeTokens::GOLD_5090, guide.filter_license_desc);
                 });
             }
         });
@@ -202,82 +201,84 @@ fn render_practical_guides(ui: &mut egui::Ui, tour_state: &mut TourState, lang: 
     let t = lang.t();
     let avail_w = ui.available_width();
     let is_fr = lang == Language::French;
-    let hdr_title = if is_fr { " Guides Pratiques & Cas d'Usage Cles" } else { " Practical Guides & Key Use Cases" };
+    let hdr_title = if is_fr { " Guides Pratiques & Cas d'Usage Clés" } else { " Practical Guides & Key Use Cases" };
     ui.label(egui::RichText::new(hdr_title).size(14.5).color(ThemeTokens::CYAN_EDGE).strong());
     ui.add_space(4.0);
 
-    if avail_w < 780.0 {
-        let card_w = (avail_w - 20.0).max(200.0);
-        render_card(ui, card_w, "", t.tut_card1_title, t.tut_card1_desc, if is_fr { " Voir le Classement des Modeles" } else { " View Model Leaderboard" }, || tour_state.jump_to(2));
+    let lbl1 = if is_fr { "Voir les Modèles" } else { "View Models" };
+    let lbl2 = if is_fr { "Voir le Graphique Pareto" } else { "View Pareto Chart" };
+    let lbl3 = if is_fr { "Ouvrir le Simulateur NAS" } else { "Open NAS Simulator" };
+    let lbl4 = if is_fr { "Inspecter les Benchmarks" } else { "Inspect Benchmarks" };
+
+    if avail_w < 840.0 {
+        render_card(ui, "", t.tut_card1_title, t.tut_card1_desc, lbl1, || tour_state.jump_to(2));
         ui.add_space(8.0);
-        render_card(ui, card_w, "[~]", t.tut_card2_title, t.tut_card2_desc, if is_fr { " Voir le Graphique Pareto" } else { " View Pareto Chart" }, || tour_state.jump_to(6));
+        render_card(ui, "[~]", t.tut_card2_title, t.tut_card2_desc, lbl2, || tour_state.jump_to(6));
         ui.add_space(8.0);
-        render_card(ui, card_w, "", t.tut_card3_title, t.tut_card3_desc, if is_fr { " Ouvrir le Simulateur NAS" } else { " Open NAS Simulator" }, || tour_state.jump_to(8));
+        render_card(ui, "", t.tut_card3_title, t.tut_card3_desc, lbl3, || tour_state.jump_to(8));
         ui.add_space(8.0);
-        render_card(ui, card_w, "", t.tut_card4_title, t.tut_card4_desc, if is_fr { " Inspecter les Benchmarks" } else { " Inspect Benchmarks" }, || tour_state.jump_to(5));
+        render_card(ui, "", t.tut_card4_title, t.tut_card4_desc, lbl4, || tour_state.jump_to(5));
     } else {
-        let card_w = ((avail_w - 36.0) * 0.5 - 24.0).max(180.0);
-        ui.horizontal(|ui| {
-            render_card(ui, card_w, "", t.tut_card1_title, t.tut_card1_desc, if is_fr { " Voir le Classement des Modeles" } else { " View Model Leaderboard" }, || tour_state.jump_to(2));
-            ui.add_space(12.0);
-            render_card(ui, card_w, "[~]", t.tut_card2_title, t.tut_card2_desc, if is_fr { " Voir le Graphique Pareto" } else { " View Pareto Chart" }, || tour_state.jump_to(6));
+        ui.columns(2, |cols| {
+            render_card(&mut cols[0], "", t.tut_card1_title, t.tut_card1_desc, lbl1, || tour_state.jump_to(2));
+            render_card(&mut cols[1], "[~]", t.tut_card2_title, t.tut_card2_desc, lbl2, || tour_state.jump_to(6));
         });
-
         ui.add_space(10.0);
-
-        ui.horizontal(|ui| {
-            render_card(ui, card_w, "", t.tut_card3_title, t.tut_card3_desc, if is_fr { " Ouvrir le Simulateur NAS" } else { " Open NAS Simulator" }, || tour_state.jump_to(8));
-            ui.add_space(12.0);
-            render_card(ui, card_w, "", t.tut_card4_title, t.tut_card4_desc, if is_fr { " Inspecter les Benchmarks" } else { " Inspect Benchmarks" }, || tour_state.jump_to(5));
+        ui.columns(2, |cols| {
+            render_card(&mut cols[0], "", t.tut_card3_title, t.tut_card3_desc, lbl3, || tour_state.jump_to(8));
+            render_card(&mut cols[1], "", t.tut_card4_title, t.tut_card4_desc, lbl4, || tour_state.jump_to(5));
         });
     }
 }
 
-fn render_subcard(ui: &mut egui::Ui, width: f32, title: &str, accent: egui::Color32, desc: &str) {
+fn render_subcard(ui: &mut egui::Ui, title: &str, accent: egui::Color32, desc: &str) {
+    let w = (ui.available_width() - 2.0).max(120.0);
     egui::Frame::group(ui.style())
         .fill(egui::Color32::from_rgb(18, 24, 36))
         .stroke(egui::Stroke::new(1.0, egui::Color32::from_rgb(35, 48, 70)))
         .inner_margin(10.0)
         .rounding(6.0)
         .show(ui, |ui| {
-            ui.set_width(width);
+            ui.set_width((w - 20.0).max(100.0));
             ui.vertical(|ui| {
-                ui.label(egui::RichText::new(title).strong().color(accent).size(12.5));
+                ui.add(egui::Label::new(egui::RichText::new(title).strong().color(accent).size(12.5)).wrap());
                 ui.add_space(4.0);
-                ui.label(egui::RichText::new(desc).color(ThemeTokens::TEXT_SECONDARY).size(11.5));
+                ui.add(egui::Label::new(egui::RichText::new(desc).color(ThemeTokens::TEXT_SECONDARY).size(11.5)).wrap());
             });
         });
 }
 
 fn render_card<F: FnOnce()>(
     ui: &mut egui::Ui,
-    width: f32,
     icon: &'static str,
     title: &str,
     desc: &str,
     btn_text: &str,
     action: F,
 ) {
-    egui::Frame::group(ui.style())
-        .fill(egui::Color32::from_rgb(16, 21, 32))
-        .stroke(egui::Stroke::new(1.0, egui::Color32::from_rgb(45, 65, 95)))
-        .inner_margin(12.0)
-        .rounding(6.0)
-        .show(ui, |ui| {
-            ui.set_width(width);
-            ui.vertical(|ui| {
-                ui.horizontal(|ui| {
-                    if !icon.is_empty() {
-                        ui.label(egui::RichText::new(icon).size(14.0));
+    let w = (ui.available_width() - 2.0).max(140.0);
+    ui.push_id(title, |ui| {
+        egui::Frame::group(ui.style())
+            .fill(egui::Color32::from_rgb(16, 21, 32))
+            .stroke(egui::Stroke::new(1.0, egui::Color32::from_rgb(45, 65, 95)))
+            .inner_margin(12.0)
+            .rounding(6.0)
+            .show(ui, |ui| {
+                ui.set_width((w - 24.0).max(120.0));
+                ui.vertical(|ui| {
+                    ui.horizontal_wrapped(|ui| {
+                        if !icon.is_empty() {
+                            ui.label(egui::RichText::new(icon).size(14.0));
+                        }
+                        ui.label(egui::RichText::new(title).strong().color(ThemeTokens::TEXT_PRIMARY).size(13.0));
+                    });
+                    ui.add_space(4.0);
+                    ui.add(egui::Label::new(egui::RichText::new(desc).color(ThemeTokens::TEXT_SECONDARY).size(11.5)).wrap());
+                    ui.add_space(8.0);
+                    if ui.button(egui::RichText::new(btn_text).color(ThemeTokens::CYAN_EDGE).size(11.5)).clicked() {
+                        action();
                     }
-                    ui.label(egui::RichText::new(title).strong().color(ThemeTokens::TEXT_PRIMARY).size(13.0));
                 });
-                ui.add_space(4.0);
-                ui.label(egui::RichText::new(desc).color(ThemeTokens::TEXT_SECONDARY).size(11.5));
-                ui.add_space(8.0);
-                if ui.button(egui::RichText::new(btn_text).color(ThemeTokens::CYAN_EDGE).size(11.5)).clicked() {
-                    action();
-                }
             });
-        });
+    });
 }

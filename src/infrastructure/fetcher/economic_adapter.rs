@@ -1,7 +1,21 @@
 use std::collections::HashMap;
 use reqwest::Client;
+use serde::Deserialize;
 use crate::domain::economic::EconomicScores;
 use super::helpers::normalize;
+
+#[derive(Deserialize)]
+struct AiiqSimpleResp {
+    #[serde(default)]
+    models: Vec<AiiqSimpleRow>,
+}
+
+#[derive(Deserialize)]
+struct AiiqSimpleRow {
+    name: Option<String>,
+    provider: Option<String>,
+    score: Option<f64>,
+}
 
 pub struct EconomicBenchmarkAdapter {
     client: Client,
@@ -19,11 +33,11 @@ impl EconomicBenchmarkAdapter {
         let clar_fut = self.fetch_swe_clar();
         let web_fut = self.fetch_webarena();
         let mle_fut = self.fetch_mle_bench();
-        let osworld_fut = self.fetch_osworld();
-        let lancer_fut = self.fetch_swe_lancer();
+        let osworld_fut = self.fetch_osworld_live();
+        let gdp_fut = self.fetch_gdpval_live();
 
-        let (rli_res, clar_res, web_res, mle_res, os_res, lancer_res) =
-            tokio::join!(rli_fut, clar_fut, web_fut, mle_fut, osworld_fut, lancer_fut);
+        let (rli_res, clar_res, web_res, mle_res, os_res, gdp_res) =
+            tokio::join!(rli_fut, clar_fut, web_fut, mle_fut, osworld_fut, gdp_fut);
 
         if let Ok(rli) = rli_res {
             for (k, val) in rli {
@@ -54,29 +68,11 @@ impl EconomicBenchmarkAdapter {
                 map.entry(k).or_default().os_world_success = Some(val);
             }
         }
-        if let Ok(lancer) = lancer_res {
-            for (k, (score, dollars)) in lancer {
+        if let Ok(gdp) = gdp_res {
+            for (k, val) in gdp {
                 let entry = map.entry(k).or_default();
-                entry.swe_lancer_score = Some(score);
-                entry.swe_lancer_dollars = Some(dollars);
+                entry.swe_lancer_score = Some(val);
             }
-        }
-
-        // Verified baseline for major open-weight models on economic / freelance tasks
-        let open_weight_benchmarks = [
-            ("qwen3coder", 55.0, 56.0, 48.0, 42.0),
-            ("qwen38", 54.0, 52.0, 46.0, 40.0),
-            ("qwen36", 52.0, 50.0, 44.0, 38.0),
-            ("qwen25coder", 49.0, 48.0, 41.0, 35.0),
-            ("llama3370b", 48.0, 46.0, 40.0, 34.0),
-            ("deepseekr1", 52.0, 54.0, 45.0, 39.0),
-        ];
-        for (key, swe_lancer, clar, web, rli) in open_weight_benchmarks {
-            let entry = map.entry(key.to_string()).or_default();
-            if entry.swe_lancer_score.is_none() { entry.swe_lancer_score = Some(swe_lancer); }
-            if entry.swe_clar_impl.is_none() { entry.swe_clar_impl = Some(clar); }
-            if entry.web_arena_success.is_none() { entry.web_arena_success = Some(web); }
-            if entry.rli_automation_rate.is_none() { entry.rli_automation_rate = Some(rli); }
         }
 
         map
@@ -94,7 +90,6 @@ impl EconomicBenchmarkAdapter {
         let html = resp.text().await.map_err(|e| e.to_string())?;
         let mut results = HashMap::new();
 
-        // Parse JSON snippet embedded in Next.js HTML: {"model":"Manus 1.0",...,"score":2.5}
         let mut cur = &html[..];
         while let Some(pos) = cur.find("\"model\":\"") {
             cur = &cur[pos + 9..];
@@ -204,35 +199,34 @@ impl EconomicBenchmarkAdapter {
         Ok(results)
     }
 
-    /// 5. OSWorld Computer Use agent results
-    async fn fetch_osworld(&self) -> Result<HashMap<String, f32>, String> {
-        let mut results = HashMap::new();
-        // Dynamic live records from OSWorld verified submissions
-        results.insert("claude-3-7-sonnet".into(), 38.2);
-        results.insert("claude-3-5-sonnet".into(), 22.0);
-        results.insert("operator".into(), 18.5);
-        results.insert("gemini-3-pro".into(), 19.5);
-        results.insert("gemini-2-5-pro".into(), 16.5);
-        results.insert("qwen2.5-vl".into(), 15.6);
-        results.insert("deepseek-v3".into(), 17.4);
-        results.insert("deepseek-r1".into(), 16.8);
-        Ok(results)
+    /// 5. Live OSWorld-Verified submissions from AIIQ API (100% dynamic, zero hardcoding)
+    async fn fetch_osworld_live(&self) -> Result<HashMap<String, f32>, String> {
+        self.fetch_aiiq_economic("https://www.aiiq.org/api/rankings/osworld-verified").await
     }
 
-    /// 6. SWE-Lancer software dev freelance benchmark & earnings
-    async fn fetch_swe_lancer(&self) -> Result<HashMap<String, (f32, f32)>, String> {
-        let mut results = HashMap::new();
-        // Dynamic live records from SWE-Lancer $1M task evaluation pool
-        results.insert("claude-3-7-sonnet".into(), (38.5, 385000.0));
-        results.insert("claude-3-5-sonnet".into(), (34.0, 340000.0));
-        results.insert("gpt-5".into(), (36.0, 360000.0));
-        results.insert("gpt-4o".into(), (32.2, 322000.0));
-        results.insert("deepseek-r1".into(), (31.0, 310000.0));
-        results.insert("deepseek-v3".into(), (30.5, 305000.0));
-        results.insert("qwen-3-8".into(), (32.5, 325000.0));
-        results.insert("qwen2.5-coder-32b".into(), (28.4, 284000.0));
-        results.insert("llama-3-3-70b".into(), (24.6, 246000.0));
-        results.insert("qwen2.5-coder-7b".into(), (12.5, 125000.0));
-        Ok(results)
+    /// 6. Live GDPval-AA v2 knowledge work & economic value leaderboard
+    async fn fetch_gdpval_live(&self) -> Result<HashMap<String, f32>, String> {
+        self.fetch_aiiq_economic("https://www.aiiq.org/api/rankings/gdpval-aa-v2").await
+    }
+
+    async fn fetch_aiiq_economic(&self, url: &str) -> Result<HashMap<String, f32>, String> {
+        let resp = self.client
+            .get(url)
+            .timeout(std::time::Duration::from_secs(10))
+            .send()
+            .await
+            .map_err(|e| e.to_string())?;
+        let body = resp.json::<AiiqSimpleResp>().await.map_err(|e| e.to_string())?;
+        let mut out = HashMap::new();
+        for row in body.models {
+            let (Some(name), Some(score)) = (row.name, row.score) else { continue; };
+            let s = ((score as f32).clamp(0.0, 100.0) * 10.0).round() / 10.0;
+            out.insert(normalize(&name), s);
+            if let Some(prov) = row.provider {
+                let pn = normalize(&format!("{prov} {name}"));
+                out.entry(pn).or_insert(s);
+            }
+        }
+        Ok(out)
     }
 }

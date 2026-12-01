@@ -36,6 +36,23 @@ impl SqliteEcosystemRepository {
         Ok(())
     }
 
+    pub fn save_source_leaderboards(
+        &self,
+        data: &crate::domain::source_leaderboard::SourceLeaderboardsData,
+    ) -> Result<(), String> {
+        let json = serde_json::to_string(data).map_err(|e| e.to_string())?;
+        self.save_payload("source_leaderboards", &json)
+    }
+
+    pub fn load_latest_source_leaderboards(
+        &self,
+    ) -> Result<crate::domain::source_leaderboard::SourceLeaderboardsData, String> {
+        match self.load_latest_payload("source_leaderboards")? {
+            Some(json) => serde_json::from_str(&json).map_err(|e| e.to_string()),
+            None => Ok(crate::domain::source_leaderboard::SourceLeaderboardsData::default()),
+        }
+    }
+
     fn load_latest_payload(&self, kind: &str) -> Result<Option<String>, String> {
         let conn = self.conn.lock().map_err(|e| e.to_string())?;
         let mut stmt = conn.prepare(

@@ -1,7 +1,7 @@
 use eframe::egui;
-use crate::domain::comparator::ModelHardwareMetrics;
+use crate::domain::comparator::{HardwareComparator, ModelHardwareMetrics};
 use crate::domain::simulator::HardwareRigConfig;
-use crate::presentation::i18n::Language;
+use crate::presentation::i18n::{localized_modality_name, Language};
 use crate::presentation::theme::ThemeTokens;
 
 /// Renders the hardware diagnostic specification grid directly inside the model card
@@ -26,6 +26,16 @@ pub fn render_model_hardware_specs_grid(
         .spacing([8.0, 3.0])
         .show(ui, |ui| {
             ui.set_width(ui.available_width());
+            ui.label(egui::RichText::new(if is_fr { "Type / Domaine :" } else { "Type / Domain:" }).color(ThemeTokens::TEXT_MUTED).size(11.0));
+            let mod_col = ThemeTokens::modality_color(m.modality);
+            ui.label(
+                egui::RichText::new(format!("[{}] {}", m.modality.tag_short(), localized_modality_name(m.modality, lang)))
+                    .color(mod_col)
+                    .size(11.0)
+                    .strong(),
+            );
+            ui.end_row();
+
             ui.label(egui::RichText::new(if is_fr { "Stabilité Machine :" } else { "System Stability:" }).color(ThemeTokens::TEXT_MUTED).size(11.0));
             let (stab_text, stab_color) = if m.fits_pure_vram && pct <= 0.70 {
                 (if is_fr { "100% Stable (Confort)" } else { "100% Stable (Comfort)" }, ThemeTokens::SUCCESS)
@@ -155,21 +165,38 @@ pub fn render_machine_fitness_box(
 
             ui.add_space(2.5);
 
-            // Row 3: Usage Recommendation for this hardware (wrapped)
+            // Row 3: Usage Recommendation for this hardware (wrapped, modality-aware)
+            let same_domain = HardwareComparator::are_modalities_comparable(m1.modality, m2.modality);
             ui.horizontal_wrapped(|ui| {
-                ui.label(egui::RichText::new(if is_fr { "Recommandation :" } else { "Recommendation:" }).strong().color(ThemeTokens::GOLD_5090).size(11.5));
-                let reco_text = if is_fr {
-                    format!(
-                        "Pour un usage quotidien fluide sur votre {} : privilégiez {}. Pour du code complexe ou de l'analyse pointue : basculez sur {} (+{:.1} pts de précision).",
-                        rig.gpu.label(), fast.model_name, deep.model_name, intel_gain
-                    )
+                if same_domain {
+                    ui.label(egui::RichText::new(if is_fr { "Recommandation :" } else { "Recommendation:" }).strong().color(ThemeTokens::GOLD_5090).size(11.5));
+                    let reco_text = if is_fr {
+                        format!(
+                            "Pour un usage quotidien fluide sur votre {} : privilégiez {}. Pour une précision maximale : basculez sur {} (+{:.1} pts).",
+                            rig.gpu.label(), fast.model_name, deep.model_name, intel_gain
+                        )
+                    } else {
+                        format!(
+                            "For smooth daily use on your {}: pick {}. For maximum precision: switch to {} (+{:.1} pts accuracy).",
+                            rig.gpu.label(), fast.model_name, deep.model_name, intel_gain
+                        )
+                    };
+                    ui.label(egui::RichText::new(reco_text).color(ThemeTokens::GOLD_5090).size(11.0).strong());
                 } else {
-                    format!(
-                        "For smooth daily use on your {}: pick {}. For complex coding or deep reasoning: switch to {} (+{:.1} pts accuracy).",
-                        rig.gpu.label(), fast.model_name, deep.model_name, intel_gain
-                    )
-                };
-                ui.label(egui::RichText::new(reco_text).color(ThemeTokens::GOLD_5090).size(11.0).strong());
+                    ui.label(egui::RichText::new(if is_fr { "[!] Comparaison Hétérogène :" } else { "[!] Heterogeneous Domains:" }).strong().color(ThemeTokens::WARNING).size(11.5));
+                    let mix_text = if is_fr {
+                        format!(
+                            "#1 [{}] vs #2 [{}] couvrent des tâches différentes : utilisez uniquement la tenue VRAM et les watts ci-dessus, ou choisissez deux modèles du même type.",
+                            m1.modality.tag_short(), m2.modality.tag_short()
+                        )
+                    } else {
+                        format!(
+                            "#1 [{}] vs #2 [{}] serve distinct domains: rely only on VRAM fit and power draw above, or match both slots to the same modality.",
+                            m1.modality.tag_short(), m2.modality.tag_short()
+                        )
+                    };
+                    ui.label(egui::RichText::new(mix_text).color(ThemeTokens::WARNING).size(11.0).strong());
+                }
             });
         });
 }

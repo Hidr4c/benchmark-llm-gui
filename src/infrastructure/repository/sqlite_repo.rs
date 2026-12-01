@@ -88,10 +88,12 @@ impl SqliteRepository {
         let _ = conn.execute("ALTER TABLE models ADD COLUMN economic_data TEXT;", []);
         let _ = conn.execute("ALTER TABLE models ADD COLUMN specialty TEXT DEFAULT 'general';", []);
         let _ = conn.execute("UPDATE models SET specialty = 'software_dev' WHERE specialty = 'general' AND (LOWER(repo_id) LIKE '%coder%' OR LOWER(name) LIKE '%coder%' OR LOWER(repo_id) LIKE '%codestral%' OR LOWER(name) LIKE '%codestral%' OR LOWER(repo_id) LIKE '%starcoder%');", []);
-        let _ = conn.execute("UPDATE models SET specialty = 'voice_speech' WHERE specialty = 'general' AND (LOWER(repo_id) LIKE '%audio%' OR LOWER(name) LIKE '%audio%' OR LOWER(repo_id) LIKE '%voice%' OR LOWER(name) LIKE '%voice%' OR LOWER(repo_id) LIKE '%whisper%');", []);
-        let _ = conn.execute("UPDATE models SET specialty = 'vision_creative' WHERE specialty = 'general' AND (LOWER(repo_id) LIKE '%image%' OR LOWER(name) LIKE '%image%' OR LOWER(repo_id) LIKE '%diffusion%' OR LOWER(name) LIKE '%diffusion%');", []);
-        let _ = conn.execute("UPDATE models SET specialty = 'multi_agent' WHERE specialty = 'general' AND (LOWER(repo_id) LIKE '%swarm%' OR LOWER(name) LIKE '%swarm%' OR LOWER(repo_id) LIKE '%crewai%' OR LOWER(name) LIKE '%crewai%');", []);
-        let _ = conn.execute("UPDATE models SET specialty = 'genomics_bio' WHERE specialty = 'general' AND (LOWER(repo_id) LIKE '%dna%' OR LOWER(name) LIKE '%dna%' OR LOWER(repo_id) LIKE '%bio%' OR LOWER(name) LIKE '%bio%' OR LOWER(repo_id) LIKE '%med%' OR LOWER(name) LIKE '%med%');", []);
+        let _ = conn.execute("UPDATE models SET specialty = 'voice_speech' WHERE specialty = 'general' AND modality = 'audio_speech';", []);
+        let _ = conn.execute("UPDATE models SET specialty = 'video_gen' WHERE modality = 'video_gen' AND specialty = 'voice_speech';", []);
+        let _ = conn.execute("UPDATE models SET specialty = 'music_creation', modality = 'music_gen' WHERE LOWER(repo_id) LIKE '%music%' OR LOWER(name) LIKE '%music%' OR LOWER(name) LIKE '%lyria%' OR LOWER(name) LIKE '%ace-step%' OR LOWER(name) LIKE '%riffusion%' OR LOWER(name) LIKE '%sonauto%' OR LOWER(name) LIKE '%stable audio%';", []);
+        let _ = conn.execute("UPDATE models SET specialty = 'general' WHERE specialty = 'genomics_bio' AND LOWER(repo_id) NOT LIKE '%dna%' AND LOWER(repo_id) NOT LIKE '%genom%' AND LOWER(repo_id) NOT LIKE '%protein%' AND LOWER(repo_id) NOT LIKE '%bio%' AND LOWER(repo_id) NOT LIKE '%evo2%' AND LOWER(name) NOT LIKE '%dna%' AND LOWER(name) NOT LIKE '%genom%';", []);
+        let _ = conn.execute("UPDATE models SET specialty = 'genomics_bio' WHERE specialty = 'general' AND (LOWER(repo_id) LIKE '%dna%' OR LOWER(name) LIKE '%dna%' OR LOWER(repo_id) LIKE '%genom%' OR LOWER(name) LIKE '%genom%' OR LOWER(repo_id) LIKE '%protein%' OR LOWER(repo_id) LIKE '%evo2%');", []);
+        let _ = conn.execute("UPDATE models SET modality = 'text', specialty = 'software_dev' WHERE LOWER(repo_id) LIKE '%inkling%' AND modality = 'video_gen';", []);
 
         Ok(())
     }
@@ -233,7 +235,9 @@ impl IBenchmarkRepository for SqliteRepository {
                 audio_bench: row.get(34).ok(),
             };
             let modality = row.get::<_, Option<String>>(29).ok().flatten().map(|s| ModelModality::from_str_lenient(&s)).unwrap_or_default();
-            let specialty = if raw_spec == DomainSpecialty::General {
+            let specialty = if raw_spec == DomainSpecialty::General
+                || (raw_spec == DomainSpecialty::VisionCreative && matches!(modality, ModelModality::VideoGen | ModelModality::Multimodal))
+            {
                 DomainSpecialty::detect_with_context(&id, &name, None, &[], "", Some(&scores), modality)
             } else {
                 raw_spec

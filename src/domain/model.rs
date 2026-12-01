@@ -148,6 +148,8 @@ impl ModelBenchmark {
     pub fn score_breakdown(&self, sel: &SourceSelection) -> Option<ScoreBreakdown> {
         let (quant_factor, _) = if self.is_cloud {
             (1.0, "Full Precision Cloud API")
+        } else if !self.id.to_lowercase().contains("gguf") && !matches!(self.modality, ModelModality::Text | ModelModality::Multimodal) {
+            (1.0, "Native Media Weights")
         } else {
             ScoringEngine::extract_quant_factor(&self.id)
         };

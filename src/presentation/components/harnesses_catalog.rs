@@ -2,7 +2,11 @@ use std::collections::BTreeMap;
 use eframe::egui;
 use egui_extras::{Column, TableBuilder};
 use crate::domain::harness::{HarnessCategory, HarnessProfile, HarnessSnapshotData};
+use crate::domain::harness_theme::HarnessTheme;
 use crate::domain::table_filter::ColumnFilter;
+use crate::presentation::components::harnesses_catalog_detail::{
+    collect_harness_suggestions, extract_harness_col, render_harness_runs_detail,
+};
 use crate::presentation::components::searchable_combo::{render_searchable_combo, ComboOption};
 use crate::presentation::components::table_filter_header::{
     matches_indexed_filters, render_active_filters_chip, render_generic_header_cell, FilterHeaderCol,
@@ -13,49 +17,48 @@ use crate::presentation::theme::ThemeTokens;
 pub fn render_harness_catalog_tab(
     ui: &mut egui::Ui,
     data: &HarnessSnapshotData,
+    active_theme: Option<HarnessTheme>,
     cat_idx: &mut usize,
     search: &mut String,
     is_fr: bool,
 ) {
     let lang = if is_fr { Language::French } else { Language::English };
-    let sort_id = egui::Id::new("harn_cat_sort_col");
-    let asc_id = egui::Id::new("harn_cat_sort_asc");
-    let filter_id = egui::Id::new("harn_cat_col_filters");
+    let eco = lang.eco();
+    let sort_id = egui::Id::new("harn_cat_sort_col_v2");
+    let asc_id = egui::Id::new("harn_cat_sort_asc_v2");
+    let filter_id = egui::Id::new("harn_cat_col_filters_v2");
     let sel_harn_id = egui::Id::new("harn_cat_selected");
 
-    let mut sort_col = ui.ctx().memory_mut(|m| m.data.get_temp::<usize>(sort_id)).unwrap_or(3);
+    let mut sort_col = ui.ctx().memory_mut(|m| m.data.get_temp::<usize>(sort_id)).unwrap_or(4);
     let mut sort_asc = ui.ctx().memory_mut(|m| m.data.get_temp::<bool>(asc_id)).unwrap_or(false);
     let mut col_filters = ui.ctx().memory_mut(|m| m.data.get_temp::<BTreeMap<usize, ColumnFilter>>(filter_id)).unwrap_or_default();
     let mut sel_harn = ui.ctx().memory_mut(|m| m.data.get_temp::<Option<String>>(sel_harn_id)).unwrap_or(None);
 
     ui.horizontal_wrapped(|ui| {
-        let cats = [
-            if is_fr { "Agents Production (CLI + IDE)" } else { "Production Agents (CLI + IDE)" },
-            if is_fr { "Tous (incluant Scaffolds)" } else { "All (incl. Scaffolds)" },
-            if is_fr { "CLI Terminal" } else { "CLI Agents" },
-            if is_fr { "Extensions IDE" } else { "IDE Extensions" },
-            if is_fr { "Scaffolds Recherche" } else { "Research Scaffolds" },
-        ];
+        let cats = [eco.harn_cat_prod, eco.harn_cat_all, eco.harn_cat_cli, eco.harn_cat_ide, eco.harn_cat_workflow, eco.harn_cat_scaffold];
         for (i, c) in cats.iter().enumerate() {
             if ui.selectable_label(*cat_idx == i, *c).clicked() { *cat_idx = i; }
         }
     });
     ui.add_space(4.0);
 
-    let options: Vec<ComboOption> = data.profiles.iter().map(|p| {
-        let score_tag = p.best_score_pct.map(|s| format!("{s:.1}%")).unwrap_or_else(|| "GitHub".into());
-        ComboOption {
-            key: p.name.clone(),
-            label: format!("{} [{}] ({})", p.name, p.category.label(is_fr), score_tag),
-            search_blob: format!("{} {} {}", p.name, p.org, p.description).to_lowercase(),
-        }
-    }).collect();
+    let mut options: Vec<ComboOption> = data.profiles.iter()
+        .filter(|p| active_theme.map_or(true, |t| p.matches_theme(t)))
+        .map(|p| {
+            let score_tag = p.best_score_pct.map(|s| format!("{s:.1}%")).unwrap_or_else(|| "GitHub".into());
+            ComboOption {
+                key: p.name.clone(),
+                label: format!("{} [{}] [{}] ({})", p.name, p.theme.short_tag(), p.category.label(is_fr), score_tag),
+                search_blob: format!("{} {} {} {}", p.name, p.org, p.theme.label(is_fr), p.description).to_lowercase(),
+            }
+        }).collect();
+    options.sort_by(|a, b| a.label.to_lowercase().cmp(&b.label.to_lowercase()));
 
     ui.horizontal_wrapped(|ui| {
         ui.label(egui::RichText::new(if is_fr { "Rechercher / Choisir un harnais :" } else { "Search / Pick Harness:" }).strong().color(ThemeTokens::CYAN_EDGE));
         if let Some(picked) = render_searchable_combo(
             ui, "harness_catalog_combo", search, &mut sel_harn, &options,
-            if is_fr { "OpenCode, Kilo, Cline, Continue, Claude Code..." } else { "OpenCode, Kilo, Cline, Continue..." },
+            if is_fr { "Taper un harnais (Vidéo, 3D, Image, Code, LLM)..." } else { "Type harness (Video, 3D, Image, Code, LLM)..." },
             280.0, is_fr,
         ) {
             if let Some(prof) = data.profiles.iter().find(|p| p.name == picked) {
@@ -71,16 +74,19 @@ pub fn render_harness_catalog_tab(
 
     let q = search.trim().to_lowercase();
     let mut rows: Vec<&HarnessProfile> = data.profiles.iter().filter(|p| {
+        let theme_ok = active_theme.map_or(true, |t| p.matches_theme(t));
         let cat_ok = match *cat_idx {
-            0 => matches!(p.category, HarnessCategory::CliAgent | HarnessCategory::IdeExtension),
+            0 => matches!(p.category, HarnessCategory::CliAgent | HarnessCategory::IdeExtension | HarnessCategory::PipelineWorkflow),
             2 => p.category == HarnessCategory::CliAgent,
             3 => p.category == HarnessCategory::IdeExtension,
-            4 => p.category == HarnessCategory::ResearchScaffold,
+            4 => p.category == HarnessCategory::PipelineWorkflow,
+            5 => p.category == HarnessCategory::ResearchScaffold,
             _ => true,
         };
-        cat_ok && (q.is_empty()
+        theme_ok && cat_ok && (q.is_empty()
             || p.name.to_lowercase().contains(&q)
             || p.org.to_lowercase().contains(&q)
+            || p.theme.label(is_fr).to_lowercase().contains(&q)
             || p.description.to_lowercase().contains(&q))
     }).collect();
 
@@ -91,15 +97,19 @@ pub fn render_harness_catalog_tab(
                 if sort_asc { cmp } else { cmp.reverse() }
             }
             2 => {
+                let cmp = a.theme.label(is_fr).cmp(b.theme.label(is_fr));
+                if sort_asc { cmp } else { cmp.reverse() }
+            }
+            3 => {
                 let cmp = a.category.label(is_fr).cmp(b.category.label(is_fr));
                 if sort_asc { cmp } else { cmp.reverse() }
             }
-            4 => cmp_opt_score(a.avg_score_pct, b.avg_score_pct, sort_asc),
-            5 => {
+            5 => cmp_opt_score(a.avg_score_pct, b.avg_score_pct, sort_asc),
+            6 => {
                 let cmp = a.runs_count.cmp(&b.runs_count);
                 if sort_asc { cmp } else { cmp.reverse() }
             }
-            6 => {
+            7 => {
                 let cmp = a.stars.cmp(&b.stars);
                 if sort_asc { cmp } else { cmp.reverse() }
             }
@@ -109,7 +119,7 @@ pub fn render_harness_catalog_tab(
     });
 
     let rank_filtered = col_filters.get(&0).is_some_and(|f| f.active && !f.pattern.trim().is_empty());
-    let filtered_rows: Vec<(usize, &HarnessProfile)> = rows.into_iter().enumerate()
+    let filtered_rows: Vec<(usize, &HarnessProfile)> = rows.iter().copied().enumerate()
         .filter(|(idx, p)| matches_indexed_filters(&col_filters, |c| extract_harness_col(c, p, idx + 1, is_fr)))
         .collect();
 
@@ -117,33 +127,37 @@ pub fn render_harness_catalog_tab(
     let headers = [
         FilterHeaderCol::filter_only(0, "#"),
         FilterHeaderCol::sortable(1, if is_fr { "Harnais" } else { "Harness" }, true),
-        FilterHeaderCol::sortable(2, if is_fr { "Catégorie" } else { "Category" }, true),
-        FilterHeaderCol::sortable(3, "Best %", false),
-        FilterHeaderCol::sortable(4, if is_fr { "Moy. %" } else { "Avg %" }, false),
-        FilterHeaderCol::sortable(5, "Runs", false),
-        FilterHeaderCol::sortable(6, "Stars", false),
-        FilterHeaderCol::static_col(7, "GitHub"),
+        FilterHeaderCol::sortable(2, eco.harn_col_theme, true),
+        FilterHeaderCol::sortable(3, if is_fr { "Catégorie" } else { "Category" }, true),
+        FilterHeaderCol::sortable(4, "Best %", false),
+        FilterHeaderCol::sortable(5, if is_fr { "Moy. %" } else { "Avg %" }, false),
+        FilterHeaderCol::sortable(6, "Runs", false),
+        FilterHeaderCol::sortable(7, "Stars", false),
+        FilterHeaderCol::static_col(8, "GitHub"),
     ];
 
     egui::ScrollArea::horizontal().id_salt("harn_table_scroll").show(ui, |ui| {
         TableBuilder::new(ui)
+            .id_salt("harn_table_builder")
             .striped(true)
             .resizable(true)
             .max_scroll_height(avail_h)
-            .column(Column::exact(64.0).clip(true))
-            .column(Column::initial(220.0).at_least(150.0).clip(true))
+            .column(Column::exact(60.0).clip(true))
+            .column(Column::initial(205.0).at_least(145.0).clip(true))
+            .column(Column::initial(132.0).at_least(96.0).clip(true))
             .column(Column::initial(130.0).at_least(95.0).clip(true))
-            .column(Column::initial(95.0).at_least(72.0).clip(true))
-            .column(Column::initial(90.0).at_least(70.0).clip(true))
-            .column(Column::initial(82.0).at_least(68.0).clip(true))
-            .column(Column::initial(94.0).at_least(75.0).clip(true))
-            .column(Column::exact(80.0).clip(true))
+            .column(Column::initial(86.0).at_least(68.0).clip(true))
+            .column(Column::initial(82.0).at_least(66.0).clip(true))
+            .column(Column::initial(74.0).at_least(60.0).clip(true))
+            .column(Column::initial(88.0).at_least(70.0).clip(true))
+            .column(Column::exact(74.0).clip(true))
             .header(50.0, |mut h| {
                 for col in headers {
                     h.col(|ui| {
                         render_generic_header_cell(
-                            ui, "harn_cat_hdr", col, 3, false,
+                            ui, "harn_cat_hdr", col, 4, false,
                             &mut sort_col, &mut sort_asc, &mut col_filters, lang,
+                            &mut |c_idx| collect_harness_suggestions(c_idx, &rows, is_fr),
                         );
                     });
                 }
@@ -177,6 +191,10 @@ pub fn render_harness_catalog_tab(
                             if ui.selectable_label(is_sel, egui::RichText::new(&p.name).strong().color(ThemeTokens::CYAN_EDGE)).clicked() {
                                 sel_harn = if is_sel { None } else { Some(p.name.clone()) };
                             }
+                        });
+                        row.col(|ui| {
+                            let tc = ThemeTokens::harness_theme_color(p.theme);
+                            ui.label(egui::RichText::new(format!("[{}] {}", p.theme.short_tag(), p.theme.label(is_fr))).size(11.0).strong().color(tc));
                         });
                         row.col(|ui| { ui.label(egui::RichText::new(p.category.label(is_fr)).size(11.0).color(ThemeTokens::TEXT_SECONDARY)); });
                         row.col(|ui| {
@@ -222,50 +240,4 @@ fn cmp_opt_score(a: Option<f32>, b: Option<f32>, asc: bool) -> std::cmp::Orderin
         (None, Some(_)) => std::cmp::Ordering::Greater,
         (None, None) => std::cmp::Ordering::Equal,
     }
-}
-
-fn extract_harness_col(col_idx: usize, p: &HarnessProfile, orig_rank: usize, is_fr: bool) -> String {
-    match col_idx {
-        0 => format!("#{orig_rank}"),
-        1 => format!("{} {} {}", p.name, p.org, p.description),
-        2 => p.category.label(is_fr).to_string(),
-        3 => p.best_score_pct.map_or_else(|| "-".into(), |v| format!("{v:.1}")),
-        4 => p.avg_score_pct.map_or_else(|| "-".into(), |v| format!("{v:.1}")),
-        5 => p.runs_count.to_string(),
-        6 => p.stars.to_string(),
-        _ => String::new(),
-    }
-}
-
-fn render_harness_runs_detail(
-    ui: &mut egui::Ui,
-    data: &HarnessSnapshotData,
-    harness_name: &str,
-    sel_harn: &mut Option<String>,
-    is_fr: bool,
-) {
-    let mut runs: Vec<_> = data.runs.iter().filter(|r| r.harness_name.eq_ignore_ascii_case(harness_name)).collect();
-    runs.sort_by(|a, b| b.score_pct.total_cmp(&a.score_pct).then_with(|| a.model_name.cmp(&b.model_name)));
-    ui.add_space(6.0);
-    egui::Frame::group(ui.style()).fill(ThemeTokens::BG_CARD).stroke(egui::Stroke::new(1.0, ThemeTokens::CYAN_EDGE)).inner_margin(8.0).show(ui, |ui| {
-        ui.horizontal(|ui| {
-            ui.strong(egui::RichText::new(format!("{} ({} runs)", harness_name, runs.len())).color(ThemeTokens::GOLD_5090));
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if ui.small_button("X").clicked() { *sel_harn = None; }
-            });
-        });
-        if runs.is_empty() {
-            ui.label(egui::RichText::new(if is_fr { "Aucun run public indexé pour ce harnais (suivi GitHub actif)." } else { "No public benchmark run indexed yet (tracked via GitHub)." }).size(11.5).color(ThemeTokens::TEXT_MUTED));
-        } else {
-            egui::ScrollArea::vertical().id_salt("harn_detail_runs_scroll").max_height(130.0).show(ui, |ui| {
-                for r in runs {
-                    ui.horizontal(|ui| {
-                        ui.label(egui::RichText::new(format!("{:.1}%", r.score_pct)).strong().color(ThemeTokens::SUCCESS));
-                        ui.label(egui::RichText::new(&r.model_name).strong());
-                        ui.label(egui::RichText::new(format!("[{}]", r.suite)).size(11.0).color(ThemeTokens::TEXT_MUTED));
-                    });
-                }
-            });
-        }
-    });
 }

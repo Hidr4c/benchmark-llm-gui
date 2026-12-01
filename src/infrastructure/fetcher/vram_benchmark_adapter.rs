@@ -44,13 +44,21 @@ impl VramBenchmarkAdapter {
                     let agentic = record.get(8).and_then(|s| s.parse::<f32>().ok());
 
                     if !model_name.is_empty() {
-                        let key: String = model_name.to_lowercase().chars().filter(|c| c.is_alphanumeric()).collect();
-                        map.insert(key, VramBenchmarkRecord {
-                            coding,
-                            agentic,
-                            quality,
-                            tok_s,
-                        });
+                        let low = model_name.to_lowercase();
+                        // Exclude ultra-degraded <3-bit runs (Q2_0/IQ2) from overriding base model quality scores
+                        if low.contains(":q2") || low.contains("_q2") || low.contains("iq2") {
+                            continue;
+                        }
+                        let clean_name = clean_vram_model_key(&low);
+                        let key: String = clean_name.chars().filter(|c| c.is_alphanumeric()).collect();
+                        let rec = VramBenchmarkRecord { coding, agentic, quality, tok_s };
+                        map.entry(key)
+                            .and_modify(|prev: &mut VramBenchmarkRecord| {
+                                if rec.quality.unwrap_or(0.0) > prev.quality.unwrap_or(0.0) {
+                                    *prev = rec.clone();
+                                }
+                            })
+                            .or_insert(rec);
                     }
                 }
             }
@@ -58,4 +66,14 @@ impl VramBenchmarkAdapter {
 
         Ok(map)
     }
+}
+
+fn clean_vram_model_key(low: &str) -> String {
+    let tail = low.split('/').last().unwrap_or(low);
+    let no_colon = tail.split(':').next().unwrap_or(tail);
+    let mut s = no_colon.to_string();
+    for suffix in ["-gguf", "-4bit", "-8bit", "-6bit", "-5bit", "-gsq-rco", "-mtp", "-instruct", "-mlx"] {
+        s = s.replace(suffix, "");
+    }
+    s
 }

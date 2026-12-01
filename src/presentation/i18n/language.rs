@@ -19,6 +19,7 @@ use super::sub_translations_issue::{
     ContactTranslations, SyncErrorTranslations,
     EN_CONTACT, EN_SYNC_ERROR, FR_CONTACT, FR_SYNC_ERROR,
 };
+use super::sub_translations_comp_guide::{CompGuideTranslations, EN_COMP_GUIDE, FR_COMP_GUIDE};
 use super::sub_translations_ecosystem::{EcosystemTranslations, EN_ECOSYSTEM, FR_ECOSYSTEM};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
@@ -121,6 +122,13 @@ impl Language {
         match self {
             Self::French => &FR_ECOSYSTEM,
             Self::English => &EN_ECOSYSTEM,
+        }
+    }
+
+    pub fn comp_guide(&self) -> &'static CompGuideTranslations {
+        match self {
+            Self::French => &FR_COMP_GUIDE,
+            Self::English => &EN_COMP_GUIDE,
         }
     }
 }

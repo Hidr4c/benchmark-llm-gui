@@ -3,19 +3,26 @@ use async_trait::async_trait;
 use crate::domain::economic::EconomicScores;
 use crate::domain::modality::ModelModality;
 use crate::domain::model::{BenchmarkScores, ModelBenchmark};
+use crate::domain::source_leaderboard::{SourceLeaderboard, SourceLeaderboardsData};
 use crate::domain::specialty::DomainSpecialty;
 use crate::domain::traits::IModelFetcher;
+use super::aiiq_adapter::AiiqAdapter;
 use super::cloud_adapter::CloudModelAdapter;
+use super::code_eval_adapter::CodeEvalAdapter;
 use super::comfyui_adapter::ComfyUiAdapter;
 use super::economic_adapter::EconomicBenchmarkAdapter;
-use super::helpers::{estimate_gguf_size, estimate_scores, estimate_tps, extract_release_year, generate_ollama_tag, normalize, parse_model_identity};
+use super::helpers::{estimate_gguf_size_for_modality, estimate_scores, estimate_tps, extract_release_year, generate_ollama_tag, normalize, parse_model_identity};
 use super::hf_adapter::{HfModelItem, HuggingFaceAdapter};
+use super::hf_leaderboards_adapter::HfLeaderboardsAdapter;
 use super::leaderboard_adapter::{LeaderboardAdapter, LeaderboardRow};
 use super::lmarena_adapter::LmArenaAdapter;
 use super::media_bench_adapter::MediaBenchAdapter;
+use super::music_bio_adapter::MusicBioAdapter;
+use super::science_bench_adapter::{integrate_science_specialists, ScienceBenchAdapter};
 use super::speed_adapter::{SpeedBenchmarkAdapter, SpeedRecord};
 use super::tts_arena_adapter::TtsArenaAdapter;
-use super::unifier_media::integrate_media_and_arenas;
+use super::unifier_external::{integrate_external_leaderboards, refresh_post_merge_specialties};
+use super::unifier_media::{integrate_media_and_arenas, register_existing_keys};
 use super::vram_benchmark_adapter::{VramBenchmarkAdapter, VramBenchmarkRecord};
 
 pub struct LiveModelFetcher {
@@ -29,6 +36,11 @@ pub struct LiveModelFetcher {
     lmarena_adapter: LmArenaAdapter,
     media_bench_adapter: MediaBenchAdapter,
     tts_adapter: TtsArenaAdapter,
+    aiiq_adapter: AiiqAdapter,
+    hf_lb_adapter: HfLeaderboardsAdapter,
+    music_bio_adapter: MusicBioAdapter,
+    code_eval_adapter: CodeEvalAdapter,
+    science_adapter: ScienceBenchAdapter,
 }
 
 impl Default for LiveModelFetcher {
@@ -49,7 +61,12 @@ impl Default for LiveModelFetcher {
             comfy_adapter: ComfyUiAdapter::new(client.clone()),
             lmarena_adapter: LmArenaAdapter::new(client.clone()),
             media_bench_adapter: MediaBenchAdapter::new(client.clone()),
-            tts_adapter: TtsArenaAdapter::new(client),
+            tts_adapter: TtsArenaAdapter::new(client.clone()),
+            aiiq_adapter: AiiqAdapter::new(client.clone()),
+            hf_lb_adapter: HfLeaderboardsAdapter::new(client.clone()),
+            music_bio_adapter: MusicBioAdapter::new(client.clone()),
+            code_eval_adapter: CodeEvalAdapter::new(client.clone()),
+            science_adapter: ScienceBenchAdapter::new(client),
         }
     }
 }
@@ -67,36 +84,47 @@ impl LiveModelFetcher {
         }
         Err(format!("{src_name} (Max retries)"))
     }
-}
 
-#[async_trait]
-impl IModelFetcher for LiveModelFetcher {
-    async fn fetch_and_unify(&self) -> Result<Vec<ModelBenchmark>, String> {
-        let hf_fut = Self::retry_fetch(|| self.hf_adapter.fetch_models(), "HuggingFace Hub");
-        let lb_fut = Self::retry_fetch(|| self.lb_adapter.fetch_scores(), "Open LLM Leaderboard");
-        let speed_fut = Self::retry_fetch(|| self.speed_adapter.fetch_speeds(), "LLM-Speed");
-        let vram_fut = Self::retry_fetch(|| self.vram_bench_adapter.fetch_benchmarks(), "VRAM Benchmarks");
-        let cloud_fut = Self::retry_fetch(|| self.cloud_adapter.fetch_cloud_models(), "OpenRouter / LiteLLM");
-        let econ_fut = self.economic_adapter.fetch_all();
-        let comfy_fut = self.comfy_adapter.fetch_comfy_models();
-        let arena_fut = self.lmarena_adapter.fetch_all_tracks();
-        let media_fut = self.media_bench_adapter.fetch_all();
-        let tts_fut = self.tts_adapter.fetch_tts_win_rates();
-
-        let (hf_res, lb_res, speed_res, vram_res, cloud_res, econ_map, comfy_res, arena_map, media_map, tts_map) = tokio::join!(
-            hf_fut, lb_fut, speed_fut, vram_fut, cloud_fut, econ_fut, comfy_fut, arena_fut, media_fut, tts_fut
+    async fn fetch_internal(&self) -> Result<(Vec<ModelBenchmark>, SourceLeaderboardsData), String> {
+        let (core_res, ext_res) = tokio::join!(
+            async {
+                tokio::join!(
+                    Self::retry_fetch(|| self.hf_adapter.fetch_models(), "HuggingFace Hub"),
+                    Self::retry_fetch(|| self.lb_adapter.fetch_scores(), "Open LLM Leaderboard"),
+                    Self::retry_fetch(|| self.speed_adapter.fetch_speeds(), "LLM-Speed"),
+                    Self::retry_fetch(|| self.vram_bench_adapter.fetch_benchmarks(), "VRAM Benchmarks"),
+                    Self::retry_fetch(|| self.cloud_adapter.fetch_cloud_models(), "OpenRouter / LiteLLM"),
+                    self.economic_adapter.fetch_all(),
+                )
+            },
+            async {
+                tokio::join!(
+                    self.comfy_adapter.fetch_comfy_models(),
+                    self.lmarena_adapter.fetch_all_tracks_with_boards(),
+                    self.media_bench_adapter.fetch_all_with_boards(),
+                    self.tts_adapter.fetch_tts_with_board(),
+                    self.aiiq_adapter.fetch_all_with_boards(),
+                    self.hf_lb_adapter.fetch_all_with_boards(),
+                    self.music_bio_adapter.fetch_all_with_boards(),
+                    self.code_eval_adapter.fetch_all(),
+                    self.science_adapter.fetch_all_with_boards(),
+                )
+            },
         );
 
-        let hf_models = hf_res?;
-        let lb_map = lb_res.unwrap_or_default();
-        let speed_map = speed_res.unwrap_or_default();
-        let vram_map = vram_res.unwrap_or_default();
+        let (hf_res, lb_res, speed_res, vram_res, cloud_res, econ_map) = core_res;
+        let (comfy_res, (arena_map, arena_b), (media_map, media_b), (tts_map, tts_b),
+             (aiiq_map, aiiq_b), (hf_lb_map, hf_b), (music_map, bio_map, mb_b), (ce_map, ce_b), (sci_entries, sci_b)) = ext_res;
+
+        let mut hf_models = hf_res?;
+        hf_models.sort_by(|a, b| b.downloads.cmp(&a.downloads));
+        let (lb_map, speed_map, vram_map) = (lb_res.unwrap_or_default(), speed_res.unwrap_or_default(), vram_res.unwrap_or_default());
 
         let mut unified = Self::unify_models(hf_models, &lb_map, &speed_map, &vram_map, &econ_map);
         if let Ok(mut cloud_models) = cloud_res {
             for m in &mut cloud_models {
                 let norm = normalize(&m.name);
-                if let Some(eb) = econ_map.get(&norm).or_else(|| econ_map.iter().find_map(|(k, v)| if norm.contains(k) { Some(v) } else { None })) {
+                if let Some(eb) = econ_map.get(&norm).or_else(|| econ_map.iter().find_map(|(k, v)| if k.len() >= 5 && norm.contains(k) { Some(v) } else { None })) {
                     m.economic = Some(eb.clone());
                     if let Some(cs) = eb.composite_score() { m.scores.real_world = Some(cs); }
                 }
@@ -105,7 +133,27 @@ impl IModelFetcher for LiveModelFetcher {
         }
 
         integrate_media_and_arenas(&mut unified, &arena_map, &tts_map, &media_map, comfy_res.unwrap_or_default());
-        Ok(unified)
+        let mut existing_keys = register_existing_keys(&unified);
+        integrate_external_leaderboards(&mut unified, &aiiq_map, &hf_lb_map, &music_map, &bio_map, &ce_map, &mut existing_keys);
+        integrate_science_specialists(&mut unified, &sci_entries, &mut existing_keys);
+        refresh_post_merge_specialties(&mut unified);
+
+        let mut boards: Vec<SourceLeaderboard> = Vec::new();
+        for group in [arena_b, ce_b, hf_b, aiiq_b, mb_b, media_b, sci_b] { boards.extend(group); }
+        if let Some(tb) = tts_b { boards.push(tb); }
+        boards.sort_by(|a, b| a.category.cmp(&b.category).then_with(|| a.source_name.cmp(&b.source_name)));
+        Ok((unified, SourceLeaderboardsData { leaderboards: boards }))
+    }
+}
+
+#[async_trait]
+impl IModelFetcher for LiveModelFetcher {
+    async fn fetch_and_unify(&self) -> Result<Vec<ModelBenchmark>, String> {
+        self.fetch_internal().await.map(|(models, _)| models)
+    }
+
+    async fn fetch_and_unify_with_sources(&self) -> Result<(Vec<ModelBenchmark>, SourceLeaderboardsData), String> {
+        self.fetch_internal().await
     }
 }
 
@@ -117,29 +165,36 @@ impl LiveModelFetcher {
         vram_bench: &HashMap<String, VramBenchmarkRecord>,
         econ_bench: &HashMap<String, EconomicScores>,
     ) -> Vec<ModelBenchmark> {
+        let mut known_params: HashMap<String, f32> = HashMap::new();
+        for hf in &hf_models {
+            let (name, _, name_p) = parse_model_identity(&hf.id);
+            if let Some(p) = name_p.or_else(|| hf.safetensors_params_b()) {
+                let k = normalize(&name);
+                if k.len() >= 4 {
+                    known_params.entry(k).or_insert(p);
+                }
+            }
+        }
+
+        let mut name_counts: HashMap<String, u8> = HashMap::new();
         let mut results = Vec::new();
         for hf in hf_models {
-            let (name, family, params_b) = parse_model_identity(&hf.id);
+            let (name, family, parsed_params_b) = parse_model_identity(&hf.id);
             let norm_id = normalize(&hf.id);
             let norm_name = normalize(&name);
+            // Keep top 2 distinct community mirrors per identical base model name to prevent clone flooding
+            let seen_c = name_counts.entry(norm_name.clone()).or_insert(0);
+            if *seen_c >= 2 { continue; }
+            *seen_c += 1;
+
+            let params_b = parsed_params_b.or_else(|| hf.safetensors_params_b()).or_else(|| known_params.get(&norm_name).copied());
             let modality = ModelModality::detect(&hf.id, &name, hf.pipeline_tag.as_deref(), &hf.tags);
-            let is_embedding = norm_id.contains("gte") || norm_id.contains("embed") || norm_id.contains("bge");
+            let is_embedding = modality == ModelModality::Embedding;
 
             let lb_match = if is_embedding || !matches!(modality, ModelModality::Text | ModelModality::Multimodal) {
                 None
             } else {
-                leaderboard.get(&norm_id).or_else(|| leaderboard.get(&norm_name)).or_else(|| {
-                    params_b.and_then(|p| {
-                        let fam = family.to_lowercase();
-                        let fam_gen: String = norm_id.strip_prefix(&fam).unwrap_or("").chars().take_while(|c| c.is_ascii_digit()).collect();
-                        leaderboard.iter().find_map(|(k, v)| {
-                            let p_match = v.params_b.is_some_and(|lb_p| (lb_p as f32 - p).abs() < 1.0);
-                            let k_gen: String = k.split(&fam).nth(1).unwrap_or("").chars().take_while(|c| c.is_ascii_digit()).collect();
-                            let same_gen = fam_gen.is_empty() || k_gen.is_empty() || fam_gen == k_gen;
-                            if p_match && k.contains(&fam) && same_gen && !k.contains("gte") { Some(v) } else { None }
-                        })
-                    })
-                })
+                leaderboard.get(&norm_id).or_else(|| leaderboard.get(&norm_name))
             };
 
             let vram_match = vram_bench.get(&norm_id).or_else(|| vram_bench.get(&norm_name)).or_else(|| {
@@ -169,7 +224,9 @@ impl LiveModelFetcher {
                     musr: lb.musr.map(|v| v as f32), ..Default::default()
                 }, lb.params_b.map(|p| p as f32), lb.moe.unwrap_or(false))
             } else if is_llm_mod {
-                (estimate_scores(&name, params_b), None, false)
+                // Put smooth prior strictly in `average` (never fake measured `open_llm`)
+                let fallback = estimate_scores(&name, params_b);
+                (BenchmarkScores { average: fallback.average, ..Default::default() }, None, false)
             } else {
                 (BenchmarkScores::default(), None, false)
             };
@@ -180,25 +237,19 @@ impl LiveModelFetcher {
                     if let Some(a) = vb.agentic { scores.agentic = Some(a); }
                     if scores.open_llm.is_none() { scores.open_llm = vb.quality; }
                 }
-                let fallback = estimate_scores(&name, params_b);
-                if scores.coding.is_none() { scores.coding = fallback.coding; }
-                if scores.agentic.is_none() { scores.agentic = fallback.agentic; }
-                if scores.open_llm.is_none() { scores.open_llm = fallback.open_llm; }
             }
 
             let econ_match = if is_llm_mod {
                 econ_bench.get(&norm_id).or_else(|| econ_bench.get(&norm_name)).or_else(|| {
                     econ_bench.iter().find_map(|(k, v)| if k.len() >= 5 && (norm_id.contains(k) || norm_name.contains(k)) { Some(v) } else { None })
                 })
-            } else {
-                None
-            };
+            } else { None };
             if let Some(eb) = econ_match {
                 if let Some(cs) = eb.composite_score() { scores.real_world = Some(cs); }
             }
 
             let final_params = params_b.or(lb_params);
-            let size_gb = estimate_gguf_size(final_params, &name);
+            let size_gb = estimate_gguf_size_for_modality(final_params, &name, modality);
             let vram_rec_gb = ModelBenchmark::calculate_vram(size_gb);
             let param_tag = final_params.map(|p| if p >= 1.0 { format!("{:.0}b", p.round()) } else { format!("{:.1}b", p) });
 
@@ -207,7 +258,6 @@ impl LiveModelFetcher {
                     speeds.iter().find_map(|(k, v)| if k.contains(&family.to_lowercase()) && k.contains(ptag) { Some(v) } else { None })
                 })
             });
-
             let physically_valid_speed = speed_match.and_then(|s| {
                 let is_24gb = s.accelerator.contains("4090") || s.accelerator.contains("24GB") || s.accelerator.contains("3090");
                 if (is_24gb && vram_rec_gb > 24.5) || (s.accelerator.contains("16GB") && vram_rec_gb > 16.5)

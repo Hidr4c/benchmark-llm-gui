@@ -49,6 +49,7 @@ fn test_dedicated_workstation_simulation() {
     let rig = HardwareRigConfig {
         mode: SimTargetMode::WorkstationPc,
         gpu: GpuTier::Rtx5090_32G,
+        vram_gb: 32.0,
         ram_gb: 64.0,
         nas_web_ram_gb: 0.0,
         platform: HardwarePlatform::Gpu32Gb,
@@ -69,6 +70,7 @@ fn test_multi_service_nas_web_scenario_stability() {
     let nas_rig = HardwareRigConfig {
         mode: SimTargetMode::HomeServerNas,
         gpu: GpuTier::None,
+        vram_gb: 0.0,
         ram_gb: 8.0,
         nas_web_ram_gb: 6.5,
         platform: HardwarePlatform::MiniPcCpu,
@@ -150,10 +152,108 @@ fn test_storage_footprint_filtering_in_simulation() {
         mode: SimTargetMode::WorkstationPc,
         platform: HardwarePlatform::SmartphoneMid,
         gpu: GpuTier::SmartphoneMid,
+        vram_gb: 2.2,
         ram_gb: 4.0,
         nas_web_ram_gb: 0.0,
         max_storage_gb: Some(1.0),
     };
     let sim = rig_storage.simulate();
     assert!(sim.total_ai_capacity_gb <= 1.25);
+}
+
+#[test]
+fn test_simulator_continuous_sliders_cluster_and_strict_filtering() {
+    use benchmark_llm_gui::domain::model::{BenchmarkScores, SourceSelection};
+    use benchmark_llm_gui::domain::simulator_ranker::{rank_compatible_models, SimTableSort};
+
+    let make_m = |id: &str, name: &str, size_gb: f32, vram_rec_gb: f32, score: f32| ModelBenchmark {
+        id: id.into(),
+        name: name.into(),
+        size_gb,
+        vram_rec_gb,
+        scores: BenchmarkScores { average: Some(score), open_llm: Some(score), ..Default::default() },
+        ..Default::default()
+    };
+    let models = vec![
+        make_m("small/4b", "Small 4B", 3.0, 4.4, 70.0),
+        make_m("med/24b", "Medium 24B", 12.0, 14.0, 82.0),
+        make_m("cluster/671b", "Cluster 671B", 380.0, 410.0, 93.0),
+    ];
+
+    // 1. 8 GB GPU + 12 GB RAM: strictly excludes 14.0 GB VRAM model (no fake offload!)
+    let mut rig_8g = HardwareRigConfig { vram_gb: 8.0, ram_gb: 12.0, ..Default::default() };
+    rig_8g.sync_tier_from_sliders();
+    let r_8g = rank_compatible_models(&models, &rig_8g, &rig_8g.simulate(), &SourceSelection::default(), SimTableSort::Score, false);
+    assert_eq!(r_8g.len(), 1);
+    assert_eq!(r_8g[0].name, "Small 4B");
+
+    // 2. 32 GB GPU + 8 GB RAM (usable RAM 4.5 GB): excludes Medium 24B (12 GB footprint) when RAM drops!
+    let mut rig_low_ram = HardwareRigConfig { vram_gb: 32.0, ram_gb: 8.0, ..Default::default() };
+    rig_low_ram.sync_tier_from_sliders();
+    let r_low_ram = rank_compatible_models(&models, &rig_low_ram, &rig_low_ram.simulate(), &SourceSelection::default(), SimTableSort::Score, false);
+    assert_eq!(r_low_ram.len(), 1);
+    assert_eq!(r_low_ram[0].name, "Small 4B");
+
+    // 3. Zero RAM / Zero usable headroom -> 0 models compatible
+    let mut rig_zero = HardwareRigConfig { vram_gb: 32.0, ram_gb: 0.0, ..Default::default() };
+    rig_zero.sync_tier_from_sliders();
+    let r_zero = rank_compatible_models(&models, &rig_zero, &rig_zero.simulate(), &SourceSelection::default(), SimTableSort::Score, false);
+    assert!(r_zero.is_empty());
+
+    // 4. CPU-only mode (0 GB VRAM, 32 GB RAM) runs models fitting inside usable host RAM
+    let mut rig_cpu = HardwareRigConfig { vram_gb: 0.0, ram_gb: 32.0, ..Default::default() };
+    rig_cpu.sync_tier_from_sliders();
+    let r_cpu = rank_compatible_models(&models, &rig_cpu, &rig_cpu.simulate(), &SourceSelection::default(), SimTableSort::Score, false);
+    assert_eq!(r_cpu.len(), 2);
+
+    // 5. Pro Cluster mode (1024 GB VRAM + 2048 GB RAM) unlocks massive cluster models cleanly
+    let mut rig_cluster = HardwareRigConfig { vram_gb: 1024.0, ram_gb: 2048.0, ..Default::default() };
+    rig_cluster.sync_tier_from_sliders();
+    let sim_cluster = rig_cluster.simulate();
+    assert!(sim_cluster.usable_vram_gb >= 1020.0);
+    assert!(sim_cluster.usable_ram_gb >= 2030.0);
+    let r_cluster = rank_compatible_models(&models, &rig_cluster, &sim_cluster, &SourceSelection::default(), SimTableSort::Score, false);
+    assert_eq!(r_cluster.len(), 3);
+    assert_eq!(r_cluster[0].name, "Cluster 671B");
+}
+
+#[test]
+fn test_simulator_sliders_render_monotonic_positions() {
+    use eframe::egui;
+    use benchmark_llm_gui::presentation::components::simulator_config_bar::render_simulator_config_bar;
+    use benchmark_llm_gui::presentation::i18n::Language;
+
+    let ctx = egui::Context::default();
+    let sample_handle_x = |vram: f32, ram: f32| -> (f32, f32) {
+        let mut cfg = HardwareRigConfig { vram_gb: vram, ram_gb: ram, ..Default::default() };
+        let mut raw = egui::RawInput::default();
+        raw.screen_rect = Some(egui::Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(1400.0, 400.0)));
+        let out = ctx.run(raw, |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| {
+                render_simulator_config_bar(ui, &mut cfg, 10, Language::French.t(), Language::French);
+            });
+        });
+        let circles: Vec<egui::Pos2> = out.shapes.iter().filter_map(|c| {
+            if let egui::epaint::Shape::Circle(ci) = &c.shape {
+                if ci.radius >= 4.0 { Some(ci.center) } else { None }
+            } else {
+                None
+            }
+        }).collect();
+        // First handle circle is VRAM slider (top row), second is RAM slider (bottom row)
+        assert!(circles.len() >= 2, "Expected at least 2 slider handles, got {}", circles.len());
+        (circles[0].x, circles[1].x)
+    };
+
+    let (vx0, rx0) = sample_handle_x(0.0, 0.0);
+    let (vx8, rx8) = sample_handle_x(8.0, 8.0);
+    let (vx64, rx64) = sample_handle_x(64.0, 64.0);
+    let (vx_max, rx_max) = sample_handle_x(1024.0, 2048.0);
+    let (_vx_small, rx_small) = sample_handle_x(8.0, 0.1);
+
+    assert!(vx0 < vx8 && vx8 < vx64 && vx64 < vx_max);
+    assert!(rx0 < rx8 && rx8 < rx64 && rx64 < rx_max);
+    // Low value 0.1 Go MUST remain near the left edge, never near the center (50%)
+    let rel_01 = (rx_small - rx0) / (rx_max - rx0);
+    assert!(rel_01 < 0.05, "0.1 GB RAM handle fraction was {rel_01:.3}, must stay near left edge (<0.05)");
 }

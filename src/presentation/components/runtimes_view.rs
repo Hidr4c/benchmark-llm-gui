@@ -61,7 +61,9 @@ pub fn render_runtimes_view(
             if ui.selectable_label(hw_idx == i, f.label(is_fr)).clicked() { hw_idx = i; }
         }
         ui.separator();
-        ui.add(egui::TextEdit::singleline(&mut search).hint_text(if is_fr { "Rechercher (Ollama, Off Grid, MLX...)" } else { "Search runtime..." }).desired_width(200.0));
+        ui.label(egui::RichText::new(if is_fr { "Filtre :" } else { "Filter:" }).size(11.5).color(ThemeTokens::TEXT_MUTED));
+        let rt_hint = if is_fr { "Saisir un logiciel, backend ou mot-clé (Ollama, MLX, Off Grid...)" } else { "Type runtime, backend or keyword..." };
+        ui.add(egui::TextEdit::singleline(&mut search).desired_width(180.0)).on_hover_text(rt_hint);
         if !search.is_empty() && ui.small_button("X").clicked() { search.clear(); }
         render_active_filters_chip(ui, &mut col_filters, lang);
     });
@@ -92,7 +94,7 @@ pub fn render_runtimes_view(
     });
 
     let rank_filtered = col_filters.get(&0).is_some_and(|f| f.active && !f.pattern.trim().is_empty());
-    let filtered_rows: Vec<(usize, &LocalRuntimeProfile)> = rows.into_iter().enumerate()
+    let filtered_rows: Vec<(usize, &LocalRuntimeProfile)> = rows.iter().copied().enumerate()
         .filter(|(idx, rt)| matches_indexed_filters(&col_filters, |c| extract_runtime_col(c, rt, idx + 1)))
         .collect();
 
@@ -111,6 +113,7 @@ pub fn render_runtimes_view(
 
     egui::ScrollArea::horizontal().id_salt("runtimes_top_table_scroll").show(ui, |ui| {
         TableBuilder::new(ui)
+            .id_salt("runtimes_table_builder")
             .striped(true)
             .resizable(true)
             .max_scroll_height(avail_h)
@@ -129,6 +132,7 @@ pub fn render_runtimes_view(
                         render_generic_header_cell(
                             ui, "runtimes_hdr", col, 3, false,
                             &mut sort_col, &mut sort_asc, &mut col_filters, lang,
+                            &mut |c_idx| collect_runtime_suggestions(c_idx, &rows),
                         );
                     });
                 }
@@ -243,6 +247,15 @@ fn cmp_opt_f32(a: Option<f32>, b: Option<f32>, asc: bool) -> std::cmp::Ordering 
         (Some(_), None) => std::cmp::Ordering::Less,
         (None, Some(_)) => std::cmp::Ordering::Greater,
         (None, None) => std::cmp::Ordering::Equal,
+    }
+}
+
+fn collect_runtime_suggestions(col_idx: usize, rows: &[&LocalRuntimeProfile]) -> Vec<String> {
+    match col_idx {
+        0 => (1..=rows.len().min(200)).map(|i| format!("#{i}")).collect(),
+        1 => rows.iter().map(|r| r.name.clone()).collect(),
+        7 => rows.iter().flat_map(|r| r.backends.iter().chain(r.platforms.iter()).cloned()).collect(),
+        _ => rows.iter().enumerate().map(|(i, r)| extract_runtime_col(col_idx, r, i + 1)).collect(),
     }
 }
 

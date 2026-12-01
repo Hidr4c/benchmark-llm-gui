@@ -1,10 +1,14 @@
-use std::collections::HashSet;
 use eframe::egui;
 use crate::domain::hardware_detector::DetectedHardware;
+use crate::domain::harness::HarnessSnapshotData;
 use crate::domain::model::ModelBenchmark;
+use crate::domain::runtime::LocalRuntimeProfile;
 use crate::domain::simulator::{GpuTier, HardwareRigConfig, RigSimulationResult, SimTargetMode};
+use crate::domain::simulator_goal::SimGoal;
+use crate::domain::simulator_ranker::{is_model_hardware_compatible, rank_compatible_models, SimTableSort};
 use crate::presentation::components::filter_bar::FilterState;
 use crate::presentation::components::simulator_config_bar::render_simulator_config_bar;
+use crate::presentation::components::simulator_eco_tables::render_simulator_eco_tables;
 use crate::presentation::components::simulator_optimizer_panel::render_simulator_optimizer_panel;
 use crate::presentation::components::simulator_table_view::render_simulator_compatible_table;
 use crate::presentation::i18n::Language;
@@ -15,8 +19,12 @@ pub fn render_simulator_view(
     config: &mut HardwareRigConfig,
     detected_hw: Option<&DetectedHardware>,
     all_models: &[ModelBenchmark],
+    harnesses: &HarnessSnapshotData,
+    runtimes: &[LocalRuntimeProfile],
     filters: &FilterState,
     selected_model_id: &mut Option<String>,
+    is_eco_syncing: bool,
+    on_eco_sync: &mut bool,
     lang: Language,
 ) {
     let t = lang.t();
@@ -44,28 +52,94 @@ pub fn render_simulator_view(
 
         let pre_sim = config.simulate();
         let compat_count = all_models.iter()
-            .filter(|m| !m.is_cloud && m.vram_rec_gb <= pre_sim.total_ai_capacity_gb)
-            .filter(|m| config.max_storage_gb.map_or(true, |max_s| m.size_gb <= max_s))
+            .filter(|m| is_model_hardware_compatible(m, config, &pre_sim))
             .count();
 
         render_simulator_config_bar(ui, config, compat_count, t, lang);
         let sim = config.simulate();
 
-        ui.add_space(8.0);
+        let goal_key = egui::Id::new("sim_active_goal_v1");
+        let mut goal = ui.ctx().memory_mut(|m| m.data.get_temp::<SimGoal>(goal_key)).unwrap_or_default();
+        let prev_goal = goal;
+
+        ui.add_space(6.0);
         render_kpi_strip(ui, &sim, is_fr);
-        ui.add_space(8.0);
-        render_recommended_cards(ui, config, &sim, all_models, filters, selected_model_id, is_fr);
-        ui.add_space(8.0);
+        ui.add_space(6.0);
+        render_goal_selector_bar(ui, &mut goal, is_fr);
+        if goal != prev_goal {
+            let sort_col = goal.default_sort_col();
+            ui.ctx().memory_mut(|m| {
+                m.data.insert_temp(goal_key, goal);
+                m.data.insert_temp(egui::Id::new("sim_inline_sort_col"), sort_col);
+                m.data.insert_temp(egui::Id::new("sim_inline_sort_asc"), false);
+            });
+            let keep = selected_model_id.as_ref().and_then(|id| all_models.iter().find(|m| &m.id == id))
+                .is_some_and(|m| is_model_hardware_compatible(m, config, &sim) && goal.matches_model(m));
+            if !keep {
+                let mut candidates: Vec<&ModelBenchmark> = all_models.iter()
+                    .filter(|m| is_model_hardware_compatible(m, config, &sim))
+                    .filter(|m| goal.matches_model(m))
+                    .collect();
+                candidates.sort_by(|a, b| goal.score_model(b, &filters.sources).total_cmp(&goal.score_model(a, &filters.sources)));
+                *selected_model_id = candidates.first().map(|m| m.id.clone());
+            }
+        }
+
+        ui.add_space(6.0);
         render_simulator_compatible_table(ui, config, &sim, all_models, &filters.sources, selected_model_id, lang);
-        render_simulator_optimizer_panel(ui, config, &sim, all_models, &filters.sources, selected_model_id, lang);
+
+        let active_model = selected_model_id.as_ref()
+            .and_then(|id| all_models.iter().find(|m| &m.id == id))
+            .filter(|m| is_model_hardware_compatible(m, config, &sim) && goal.matches_model(m))
+            .or_else(|| {
+                let mut candidates: Vec<&ModelBenchmark> = all_models.iter()
+                    .filter(|m| is_model_hardware_compatible(m, config, &sim))
+                    .filter(|m| goal.matches_model(m))
+                    .collect();
+                candidates.sort_by(|a, b| goal.score_model(b, &filters.sources).total_cmp(&goal.score_model(a, &filters.sources)));
+                candidates.first().copied().or_else(|| {
+                    let top = rank_compatible_models(all_models, config, &sim, &filters.sources, SimTableSort::Score, true);
+                    top.first().and_then(|e| all_models.iter().find(|m| m.id == e.id))
+                })
+            });
+
+        // Clear/replace stale selection automatically when sliders exclude the previous model
+        if selected_model_id.as_ref().and_then(|id| all_models.iter().find(|m| &m.id == id))
+            .is_some_and(|m| !is_model_hardware_compatible(m, config, &sim))
+        {
+            *selected_model_id = active_model.map(|m| m.id.clone());
+        }
+
+        let mut opt_sel = selected_model_id.clone().or_else(|| active_model.map(|m| m.id.clone()));
+        let opt_before = opt_sel.clone();
+        render_simulator_optimizer_panel(ui, config, &sim, all_models, &filters.sources, &mut opt_sel, lang);
+        if opt_sel != opt_before {
+            *selected_model_id = opt_sel;
+        }
+        let eco_model = selected_model_id.as_ref()
+            .and_then(|id| all_models.iter().find(|m| &m.id == id))
+            .or(active_model);
+        ui.add_space(6.0);
+        render_simulator_eco_tables(ui, config, eco_model, harnesses, runtimes, is_eco_syncing, on_eco_sync, lang);
     });
 }
 
 fn apply_detected_to_config(config: &mut HardwareRigConfig, hw: &DetectedHardware) {
     config.platform = hw.matched_platform;
     config.gpu = GpuTier::from_platform(hw.matched_platform);
-    config.ram_gb = hw.total_ram_gb.max(8.0);
-    config.mode = if hw.matched_platform.is_embedded() { SimTargetMode::HomeServerNas } else { SimTargetMode::WorkstationPc };
+    config.vram_gb = hw.gpu_vram_gb.unwrap_or_else(|| {
+        if hw.matched_platform.is_embedded() && !matches!(hw.matched_platform, crate::domain::hardware::HardwarePlatform::MiniPcCpu) {
+            config.gpu.vram_gb()
+        } else {
+            0.0
+        }
+    }).clamp(0.0, 1024.0);
+    config.ram_gb = hw.total_ram_gb.clamp(0.0, 2048.0);
+    config.mode = if matches!(hw.matched_platform, crate::domain::hardware::HardwarePlatform::MiniPcCpu) {
+        SimTargetMode::HomeServerNas
+    } else {
+        SimTargetMode::WorkstationPc
+    };
 }
 
 fn render_kpi_strip(ui: &mut egui::Ui, sim: &RigSimulationResult, is_fr: bool) {
@@ -98,80 +172,39 @@ fn render_kpi_strip(ui: &mut egui::Ui, sim: &RigSimulationResult, is_fr: bool) {
     }
 }
 
-fn render_recommended_cards(
-    ui: &mut egui::Ui,
-    config: &HardwareRigConfig,
-    sim: &RigSimulationResult,
-    all_models: &[ModelBenchmark],
-    filters: &FilterState,
-    selected_model_id: &mut Option<String>,
-    is_fr: bool,
-) {
-    let unit = if is_fr { "Go" } else { "GB" };
-    ui.horizontal_wrapped(|ui| {
-        ui.label(egui::RichText::new(if is_fr { "Top 4 Recommandés (Cliquer pour inspecter)" } else { "Top 4 Picks (Click card to inspect)" }).strong().color(ThemeTokens::GOLD_5090).size(13.5));
-        let cap_txt = if let Some(max_s) = config.max_storage_gb {
-            format!("(<= {:.1} {unit} VRAM, <= {:.1} {unit})", sim.total_ai_capacity_gb, max_s)
-        } else {
-            format!("(<= {:.1} {unit} Total)", sim.total_ai_capacity_gb)
-        };
-        ui.label(egui::RichText::new(cap_txt).size(11.5).color(ThemeTokens::TEXT_MUTED));
-    });
-    ui.add_space(4.0);
-
-    let mut rec_models: Vec<&ModelBenchmark> = all_models.iter()
-        .filter(|m| !m.is_cloud && m.vram_rec_gb <= sim.total_ai_capacity_gb)
-        .filter(|m| config.max_storage_gb.map_or(true, |max_s| m.size_gb <= max_s))
-        .collect();
-    rec_models.sort_by(|a, b| {
-        b.score_for_sources(&filters.sources).unwrap_or(0.0).total_cmp(&a.score_for_sources(&filters.sources).unwrap_or(0.0))
-    });
-
-    let mut seen = HashSet::new();
-    let mut top4 = Vec::new();
-    for m in rec_models {
-        if seen.insert(m.root_model_name()) {
-            top4.push(m);
-            if top4.len() >= 4 { break; }
-        }
-    }
-    if top4.is_empty() { return; }
-
-    let cols = if ui.available_width() < 680.0 { 1 } else if ui.available_width() < 1000.0 { 2 } else { top4.len() };
-    for chunk in top4.chunks(cols) {
-        ui.columns(chunk.len(), |ui_cols| {
-            for (i, m) in chunk.iter().enumerate() {
-                let sc = m.score_for_sources(&filters.sources).unwrap_or(0.0);
-                let is_sel = selected_model_id.as_deref() == Some(&m.id);
-                let stroke = if is_sel { ThemeTokens::GOLD_5090 } else { ThemeTokens::CYAN_EDGE };
-                let resp = egui::Frame::group(ui_cols[i].style())
-                    .fill(ThemeTokens::BG_CARD)
-                    .stroke(egui::Stroke::new(if is_sel { 1.8 } else { 1.0 }, stroke))
-                    .inner_margin(9.0)
-                    .show(&mut ui_cols[i], |ui| {
-                        ui.set_min_width(ui.available_width());
-                        ui.set_min_height(62.0);
-                        ui.horizontal(|ui| {
-                            let mark = if is_sel { "[✓] " } else { "" };
-                            ui.label(egui::RichText::new(format!("{mark}{}", m.name)).strong().size(12.5).color(ThemeTokens::TEXT_PRIMARY));
-                            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                                ui.label(egui::RichText::new(m.modality.tag_short()).size(9.5).color(ThemeTokens::CYAN_EDGE));
-                            });
-                        });
-                        ui.add_space(3.0);
-                        let tps_txt = m.tokens_per_sec.map_or_else(|| "-".into(), |v| format!("{v:.0} t/s"));
-                        ui.horizontal(|ui| {
-                            ui.label(egui::RichText::new(format!("{sc:.1} pts")).strong().size(12.0).color(ThemeTokens::GOLD_5090));
-                            ui.label(egui::RichText::new("|").color(ThemeTokens::TEXT_MUTED));
-                            ui.label(egui::RichText::new(tps_txt).size(11.5).color(if m.tokens_per_sec.is_some() { ThemeTokens::SUCCESS } else { ThemeTokens::TEXT_MUTED }));
-                        });
-                        ui.label(egui::RichText::new(format!("VRAM: {:.1} {unit} | {}: {:.1} {unit}", m.vram_rec_gb, if is_fr { "Disque" } else { "Disk" }, m.size_gb)).size(11.0).color(ThemeTokens::TEXT_SECONDARY));
-                    }).response;
-                if resp.interact(egui::Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
-                    *selected_model_id = Some(m.id.clone());
+fn render_goal_selector_bar(ui: &mut egui::Ui, goal: &mut SimGoal, is_fr: bool) {
+    let label = if is_fr {
+        "Domaine IA (Modèles, Config, Harnais & Moteurs) :"
+    } else {
+        "AI Domain (Models, Config, Harnesses & Engines):"
+    };
+    egui::Frame::group(ui.style())
+        .fill(ThemeTokens::BG_PANEL)
+        .stroke(egui::Stroke::new(1.0, ThemeTokens::BORDER_MUTED))
+        .inner_margin(egui::Margin::symmetric(10.0, 6.0))
+        .show(ui, |ui| {
+            ui.set_width(ui.available_width() - 20.0);
+            ui.horizontal_wrapped(|ui| {
+                ui.label(egui::RichText::new(label).strong().size(12.0).color(ThemeTokens::GOLD_5090));
+                for g in SimGoal::all() {
+                    let active = *goal == g;
+                    let accent = g
+                        .badge_rgb()
+                        .map(|(r, g, b)| egui::Color32::from_rgb(r, g, b))
+                        .unwrap_or(ThemeTokens::CYAN_EDGE);
+                    let txt = egui::RichText::new(g.chip_label(is_fr))
+                        .size(11.3)
+                        .strong()
+                        .color(if active { ThemeTokens::TEXT_PRIMARY } else { accent });
+                    let mut chip_resp = ui.selectable_label(active, txt);
+                    if let Some(sp) = g.specialty() {
+                        chip_resp = chip_resp.on_hover_text(sp.description(is_fr));
+                    }
+                    if chip_resp.clicked() {
+                        *goal = g;
+                    }
                 }
-            }
+                ui.label(egui::RichText::new(goal.ranking_criterion_label(is_fr)).size(11.0).color(ThemeTokens::TEXT_SECONDARY));
+            });
         });
-        ui.add_space(4.0);
-    }
 }

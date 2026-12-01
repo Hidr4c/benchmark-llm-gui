@@ -42,6 +42,7 @@ fn test_comparator_metrics_within_vram() {
     let rig = HardwareRigConfig {
         mode: SimTargetMode::WorkstationPc,
         gpu: GpuTier::Rtx5090_32G,
+        vram_gb: 32.0,
         ram_gb: 64.0,
         nas_web_ram_gb: 4.0,
         platform: HardwarePlatform::Gpu32Gb,
@@ -67,6 +68,7 @@ fn test_comparator_metrics_exceeding_vram() {
     let rig = HardwareRigConfig {
         mode: SimTargetMode::WorkstationPc,
         gpu: GpuTier::Rtx4060_8G,
+        vram_gb: 8.0,
         ram_gb: 16.0,
         nas_web_ram_gb: 4.0,
         platform: HardwarePlatform::Gpu32Gb,
@@ -88,6 +90,7 @@ fn test_comparator_cloud_model_zero_vram() {
     let rig = HardwareRigConfig {
         mode: SimTargetMode::WorkstationPc,
         gpu: GpuTier::Rtx5090_32G,
+        vram_gb: 32.0,
         ram_gb: 64.0,
         nas_web_ram_gb: 4.0,
         platform: HardwarePlatform::Gpu32Gb,
@@ -113,6 +116,7 @@ fn test_comparator_metric_axes_extraction() {
     let rig = HardwareRigConfig {
         mode: SimTargetMode::WorkstationPc,
         gpu: GpuTier::Rtx5090_32G,
+        vram_gb: 32.0,
         ram_gb: 64.0,
         nas_web_ram_gb: 4.0,
         platform: HardwarePlatform::Gpu32Gb,
@@ -211,4 +215,72 @@ fn test_graph_bounds_no_panic_on_inverted_or_extreme_zoom() {
         (limit_min_x + limit_max_x) * 0.5
     };
     assert_eq!(safe_cx, 12.5);
+}
+
+#[test]
+fn test_comparator_modality_compatibility_and_cross_domain_warning() {
+    use benchmark_llm_gui::domain::comparator::HardwareComparator;
+    use benchmark_llm_gui::domain::modality::ModelModality;
+    use benchmark_llm_gui::domain::simulator::HardwareRigConfig;
+    use benchmark_llm_gui::presentation::components::comparator_view::{render_comparator_view, ComparatorState};
+    use benchmark_llm_gui::presentation::components::top_bar::AppTab;
+    use benchmark_llm_gui::presentation::filtering::FilterState;
+    use benchmark_llm_gui::presentation::i18n::Language;
+    use eframe::egui;
+
+    // Compatible domain rules
+    assert!(HardwareComparator::are_modalities_comparable(ModelModality::Text, ModelModality::Text));
+    assert!(HardwareComparator::are_modalities_comparable(ModelModality::Text, ModelModality::Multimodal));
+    assert!(HardwareComparator::are_modalities_comparable(ModelModality::VideoGen, ModelModality::VideoGen));
+    assert!(HardwareComparator::are_modalities_comparable(ModelModality::AudioSpeech, ModelModality::AudioSpeech));
+
+    // Incompatible domain rules (e.g. Text LLM vs Audio TTS or VideoGen)
+    assert!(!HardwareComparator::are_modalities_comparable(ModelModality::Text, ModelModality::AudioSpeech));
+    assert!(!HardwareComparator::are_modalities_comparable(ModelModality::Text, ModelModality::VideoGen));
+    assert!(!HardwareComparator::are_modalities_comparable(ModelModality::ImageGen, ModelModality::ThreeDGen));
+
+    let mut llm = make_test_model("test/qwen3-coder", "Qwen3 Coder 30B", 18.0, 82.0);
+    llm.modality = ModelModality::Text;
+    llm.scores.coding = Some(86.5);
+
+    let mut audio = make_test_model("test/kokoro-tts", "Kokoro 82M Audio", 1.2, 79.0);
+    audio.modality = ModelModality::AudioSpeech;
+    audio.scores.audio_bench = Some(91.0);
+
+    let (llm_lbl, llm_val) = HardwareComparator::domain_pillar_info(&llm, true);
+    assert!(llm_lbl.contains("Code"));
+    assert_eq!(llm_val, 86.5);
+
+    let (aud_lbl, aud_val) = HardwareComparator::domain_pillar_info(&audio, true);
+    assert!(aud_lbl.contains("Audio"));
+    assert_eq!(aud_val, 91.0);
+
+    let met_llm = HardwareComparator::compute_metrics(&llm, &HardwareRigConfig::default(), &Default::default());
+    assert_eq!(met_llm.modality, ModelModality::Text);
+
+    // Headless UI test comparing heterogeneous models (Text vs Audio)
+    let ctx = egui::Context::default();
+    let models = vec![llm.clone(), audio.clone()];
+    let mut state = ComparatorState::default();
+    state.slots = [Some(llm.id.clone()), Some(audio.id.clone())];
+    let mut active_tab = AppTab::Comparator;
+    let filters = FilterState::default();
+
+    let mut raw = egui::RawInput::default();
+    raw.screen_rect = Some(egui::Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(1280.0, 860.0)));
+    let out = ctx.run(raw, |ctx| {
+        egui::CentralPanel::default().show(ctx, |ui| {
+            render_comparator_view(ui, &mut state, None, &models, &filters, &mut active_tab, Language::French);
+        });
+    });
+
+    assert!(!out.shapes.is_empty());
+    let has_warning_text = out.shapes.iter().any(|s| {
+        if let egui::epaint::Shape::Text(t) = &s.shape {
+            t.galley.text().contains("Hétérogènes") || t.galley.text().contains("AUDIO")
+        } else {
+            false
+        }
+    });
+    assert!(has_warning_text, "Expected cross-modality warning and AUDIO modality indicator in Comparator UI");
 }

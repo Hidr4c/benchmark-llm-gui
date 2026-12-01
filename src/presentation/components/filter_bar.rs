@@ -1,6 +1,7 @@
 use eframe::egui;
 use crate::domain::hardware::HardwarePlatform;
 use crate::domain::specialty::DomainSpecialty;
+use crate::presentation::components::domain_chip_bar::render_domain_chip_bar;
 use crate::presentation::components::filter_bar_advanced::render_advanced_panel;
 pub use crate::presentation::filtering::{FilterState, ModalityFilter, ModelScope, SizeCategory, SpecialtyFilter, TableColumnMode, UserPriority};
 use crate::presentation::i18n::Language;
@@ -39,7 +40,47 @@ pub fn render_filter_bar(
 
             ui.separator();
 
-            // 2. Choix des Benchmarks (Sources croisées / Dev Agentique / Code / Agents)
+            // 2. Unified AI Domain / Usage selector (LLM/Analysis vs Generation Output — zero Type duplication)
+            let is_fr = lang == Language::French;
+            let spec_label = match filters.specialty {
+                SpecialtyFilter::All => if is_fr { "Tous les domaines" } else { "All Domains" },
+                SpecialtyFilter::Specific(s) => if is_fr { s.label_fr() } else { s.label_en() },
+            };
+            egui::ComboBox::from_id_salt("filter_bar_domain_combo")
+                .selected_text(spec_label)
+                .width(210.0)
+                .show_ui(ui, |ui| {
+                    let all_lbl = if is_fr { "Tous les domaines (Vue mixte)" } else { "All Domains (Mixed)" };
+                    if ui.selectable_label(filters.specialty == SpecialtyFilter::All, all_lbl).clicked() {
+                        filters.specialty = SpecialtyFilter::All;
+                        filters.modality = ModalityFilter::All;
+                    }
+                    for (hdr, specs) in DomainSpecialty::filter_groups(is_fr) {
+                        ui.separator();
+                        ui.label(egui::RichText::new(hdr).size(10.5).strong().color(ThemeTokens::TEXT_MUTED));
+                        for &s in specs {
+                            let is_sel = filters.specialty == SpecialtyFilter::Specific(s);
+                            let item_lbl = format!("[{}] {}", s.badge_text(), if is_fr { s.label_fr() } else { s.label_en() });
+                            if ui.selectable_label(is_sel, item_lbl).on_hover_text(s.description(is_fr)).clicked() {
+                                filters.specialty = SpecialtyFilter::Specific(s);
+                                filters.modality = ModalityFilter::All;
+                            }
+                        }
+                    }
+                }).response.on_hover_text(if is_fr {
+                    "Domaine métier clair : sépare les LLM d'analyse (Entrée VLM/OCR/ASR) des générateurs (Sortie Image/Vidéo/3D/TTS/Musique)"
+                } else {
+                    "Clear domain selector separating input analysis LLMs (VLM/OCR/ASR) from output generators (Image/Video/3D/TTS/Music)"
+                });
+
+            if filters.specialty != SpecialtyFilter::All && ui.small_button("X").on_hover_text(if is_fr { "Reinitialiser le domaine" } else { "Reset domain" }).clicked() {
+                filters.specialty = SpecialtyFilter::All;
+                filters.modality = ModalityFilter::All;
+            }
+
+            ui.separator();
+
+            // 3. Choix des Benchmarks (Sources croisées / Dev Agentique / Code / Agents)
             let eco = lang.eco();
             egui::ComboBox::from_id_salt("benchmark_source_combo")
                 .selected_text(match () {
@@ -75,7 +116,7 @@ pub fn render_filter_bar(
 
             ui.separator();
 
-            // 3. Choix des Critères / Tri (Plus Intelligent, Plus Rapide, etc.)
+            // 4. Choix des Critères / Tri (Plus Intelligent, Plus Rapide, etc.)
             let priority_lbl = match filters.priority {
                 UserPriority::Intelligence => t.priority_intel,
                 UserPriority::Efficiency => t.priority_efficiency,
@@ -94,57 +135,13 @@ pub fn render_filter_bar(
                     if ui.selectable_label(filters.priority == UserPriority::Compactness, t.priority_compact).clicked() { filters.set_priority(UserPriority::Compactness); }
                 }).response.on_hover_text(t.priority_tooltip);
 
-
-
-            ui.separator();
-
-            // 4. Choix du Domaine Metier / Specialite (7 options: Tous + 6 specialites)
-            let spec_label = match filters.specialty {
-                SpecialtyFilter::All => if lang == Language::French { "Tous les domaines" } else { "All Domains" },
-                SpecialtyFilter::Specific(s) => if lang == Language::French { s.label_fr() } else { s.label_en() },
-            };
-            egui::ComboBox::from_id_salt("filter_bar_domain_combo")
-                .selected_text(spec_label)
-                .width(140.0)
-                .show_ui(ui, |ui| {
-                    let all_lbl = if lang == Language::French { "Tous les domaines (7/7)" } else { "All Domains (7/7)" };
-                    if ui.selectable_label(filters.specialty == SpecialtyFilter::All, all_lbl).clicked() {
-                        filters.specialty = SpecialtyFilter::All;
-                    }
-                    ui.separator();
-                    let specs = [
-                        DomainSpecialty::SoftwareDev,
-                        DomainSpecialty::VisionCreative,
-                        DomainSpecialty::VoiceSpeech,
-                        DomainSpecialty::GenomicsBio,
-                        DomainSpecialty::WorldModel3D,
-                        DomainSpecialty::MultiAgent,
-                    ];
-                    for s in specs {
-                        let is_sel = filters.specialty == SpecialtyFilter::Specific(s);
-                        let item_lbl = format!("[{}] {}", s.badge_text(), if lang == Language::French { s.label_fr() } else { s.label_en() });
-                        if ui.selectable_label(is_sel, item_lbl).clicked() {
-                            filters.specialty = SpecialtyFilter::Specific(s);
-                        }
-                    }
-                }).response.on_hover_text(if lang == Language::French {
-                    "Filtrer par domaine metier (Code, Vision, Voix, ADN, 3D, Multi-Agents)"
-                } else {
-                    "Filter by domain specialty (Code, Vision, Voice, DNA, 3D, Multi-Agents)"
-                });
-
-            if filters.specialty != SpecialtyFilter::All && ui.small_button("X").on_hover_text("Reinitialiser le domaine").clicked() {
-                filters.specialty = SpecialtyFilter::All;
-            }
-
-
             ui.separator();
 
             // 4. Champ de Recherche de Modèle
+            ui.label(egui::RichText::new(if lang == Language::French { "Recherche :" } else { "Search:" }).size(11.5).color(ThemeTokens::TEXT_MUTED));
             ui.add(
                 egui::TextEdit::singleline(&mut filters.search_text)
                     .id_source("global_search_model_text")
-                    .hint_text(t.search_placeholder)
                     .desired_width(140.0)
             ).on_hover_text(t.search_tooltip);
 
@@ -278,7 +275,13 @@ pub fn render_filter_bar(
             }
         });
 
-        // --- Row 2: Unified Ergonomic Advanced Filters Card ---
+        // --- Row 2: Arena-style quick Domain pills + Unified Advanced Filters ---
+        render_domain_chip_bar(ui, filters, lang);
         render_advanced_panel(ui, filters, available_families, on_export, lang);
     });
+}
+
+/// Returns logically separated domain sections (LLM/Code, Visual/3D, Audio/Voice, Sciences/Engineering).
+pub fn domain_filter_groups(is_fr: bool) -> [(&'static str, &'static [DomainSpecialty]); 4] {
+    DomainSpecialty::filter_groups(is_fr)
 }

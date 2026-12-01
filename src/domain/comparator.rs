@@ -1,3 +1,4 @@
+use crate::domain::modality::ModelModality;
 use crate::domain::model::{ModelBenchmark, SourceSelection};
 use crate::domain::simulator::HardwareRigConfig;
 
@@ -136,6 +137,7 @@ impl CompMetricY {
 pub struct ModelHardwareMetrics {
     pub model_id: String,
     pub model_name: String,
+    pub modality: ModelModality,
     pub intelligence_score: f32,
     pub estimated_tps: f32,
     pub sec_per_200_words: f32,
@@ -153,6 +155,51 @@ pub struct ModelHardwareMetrics {
 pub struct HardwareComparator;
 
 impl HardwareComparator {
+    pub fn are_modalities_comparable(a: ModelModality, b: ModelModality) -> bool {
+        if a == b {
+            return true;
+        }
+        Self::is_text_or_vision(a) && Self::is_text_or_vision(b)
+    }
+
+    pub fn is_text_or_vision(m: ModelModality) -> bool {
+        matches!(m, ModelModality::Text | ModelModality::Multimodal)
+    }
+
+    pub fn domain_pillar_info(model: &ModelBenchmark, is_fr: bool) -> (&'static str, f32) {
+        let fallback = model.scores.average.unwrap_or(50.0);
+        match model.modality {
+            ModelModality::ImageGen => (
+                if is_fr { "Bench Image (GenEval / ELO)" } else { "Image Bench (GenEval / ELO)" },
+                model.scores.image_bench.unwrap_or(fallback),
+            ),
+            ModelModality::VideoGen => (
+                if is_fr { "Bench Vidéo (VBench / ELO)" } else { "Video Bench (VBench / ELO)" },
+                model.scores.video_bench.unwrap_or(fallback),
+            ),
+            ModelModality::AudioSpeech => (
+                if is_fr { "Bench Audio / TTS & ASR" } else { "Audio / TTS & ASR Bench" },
+                model.scores.audio_bench.unwrap_or(fallback),
+            ),
+            ModelModality::MusicGen => (
+                if is_fr { "Bench Musique (Music Arena)" } else { "Music Bench (Music Arena)" },
+                model.scores.audio_bench.unwrap_or(fallback),
+            ),
+            ModelModality::ThreeDGen => (
+                if is_fr { "Bench 3D & Maillage" } else { "3D Mesh & Spatial Bench" },
+                model.scores.image_bench.unwrap_or(fallback),
+            ),
+            ModelModality::Embedding => (
+                if is_fr { "Score Retrieval / MTEB" } else { "Retrieval / MTEB Score" },
+                fallback,
+            ),
+            ModelModality::Text | ModelModality::Multimodal => (
+                if is_fr { "Code & SWE-Bench" } else { "Code & SWE-Bench" },
+                model.scores.coding.unwrap_or(fallback),
+            ),
+        }
+    }
+
     pub fn compute_metrics(
         model: &ModelBenchmark,
         rig: &HardwareRigConfig,
@@ -171,11 +218,12 @@ impl HardwareComparator {
             return ModelHardwareMetrics {
                 model_id: model.id.clone(),
                 model_name: model.name.clone(),
+                modality: model.modality,
                 intelligence_score: intelligence,
                 estimated_tps: api_tps,
                 sec_per_200_words: (250.0 / api_tps.max(1.0)).clamp(0.1, 30.0),
                 vram_usage_gb: 0.0,
-                vram_headroom_gb: rig.gpu.vram_gb(),
+                vram_headroom_gb: rig.vram_gb.clamp(0.0, 1024.0),
                 fits_pure_vram: true,
                 power_watts: 0.0,
                 kwh_per_100k_tokens: 0.0,
@@ -194,26 +242,24 @@ impl HardwareComparator {
             4.0
         };
 
-        let vram_avail = if rig.gpu.tdp_watts() <= 25.0 {
-            (rig.gpu.vram_gb() - 0.2).max(0.0)
-        } else {
-            (rig.gpu.vram_gb() - 0.6).max(0.0)
-        };
+        let raw_vram = rig.vram_gb.clamp(0.0, 1024.0);
+        let bw = crate::domain::simulator_ranker::interpolate_gpu_bandwidth(raw_vram, rig.gpu);
+        let tdp = crate::domain::simulator_ranker::interpolate_gpu_tdp(raw_vram, rig.gpu);
+        let vram_avail = if tdp <= 25.0 { (raw_vram - 0.2).max(0.0) } else { (raw_vram - 0.6).max(0.0) };
         let fits_pure_vram = size_gb <= vram_avail;
         let vram_headroom = vram_avail - size_gb;
 
         let estimated_tps: f32 = if fits_pure_vram {
-            let bw = rig.gpu.bandwidth_gbps();
-            ((bw / size_gb.max(0.5)) * 0.82_f32).clamp(1.5_f32, 350.0_f32)
+            ((bw / size_gb.max(0.5)) * 0.82_f32).clamp(1.5_f32, 450.0_f32)
         } else {
-            let bw: f32 = 25.0_f32.min(rig.gpu.bandwidth_gbps() * 0.4);
-            ((bw / size_gb.max(0.5)) * 0.60_f32).clamp(0.2_f32, 20.0_f32)
+            let eff_bw: f32 = 25.0_f32.min(bw * 0.4);
+            ((eff_bw / size_gb.max(0.5)) * 0.60_f32).clamp(0.2_f32, 20.0_f32)
         };
 
         let sec_per_200_words = (250.0_f32 / estimated_tps.max(0.1_f32)).clamp(0.1_f32, 120.0_f32);
 
-        let base_watts = if rig.gpu.tdp_watts() <= 25.0 { 5.0 } else { 85.0 };
-        let gpu_power = rig.gpu.tdp_watts() * if fits_pure_vram { 0.85 } else { 0.40 };
+        let base_watts = if tdp <= 25.0 { 5.0 } else { 85.0 };
+        let gpu_power = tdp * if fits_pure_vram { 0.85 } else { 0.40 };
         let power_watts = base_watts + gpu_power;
 
         let duration_hours = (100_000.0 / estimated_tps.max(0.5)) / 3600.0;
@@ -235,6 +281,7 @@ impl HardwareComparator {
         ModelHardwareMetrics {
             model_id: model.id.clone(),
             model_name: model.name.clone(),
+            modality: model.modality,
             intelligence_score: intelligence,
             estimated_tps,
             sec_per_200_words,

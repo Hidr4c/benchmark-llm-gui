@@ -1,6 +1,9 @@
 use std::collections::BTreeMap;
 use eframe::egui;
 use crate::domain::table_filter::{ColumnFilter, FilterOperator};
+pub use crate::presentation::components::filter_autocomplete::{
+    active_filter_count, matches_indexed_filters, render_active_filters_chip, render_filter_autocomplete,
+};
 use crate::presentation::components::table_header_cell::operator_label;
 use crate::presentation::i18n::Language;
 use crate::presentation::theme::ThemeTokens;
@@ -51,13 +54,14 @@ impl<'a> FilterHeaderCol<'a> {
     }
 }
 
-/// Renders the shared Row 2 inline filter controls (`~`, `=`, `<=`, `>=`, `!~`, `.*`, `!.*` + search box + clear).
+/// Renders the shared Row 2 inline filter controls (`~`, `=`, `<=`, `>=`, `!~`, `.*`, `!.*` + empty box + autocomplete + clear).
 pub fn render_column_filter_row(
     ui: &mut egui::Ui,
     id_salt: egui::Id,
     cf: &mut ColumnFilter,
     default_op: FilterOperator,
     lang: Language,
+    collect_suggestions: &mut dyn FnMut() -> Vec<String>,
 ) {
     let t = lang.t();
     let op_tooltip = if lang == Language::French {
@@ -65,9 +69,17 @@ pub fn render_column_filter_row(
     } else {
         format!("Rule: {} (Click to change)", operator_label(cf.operator, lang))
     };
+    let input_tooltip = if lang == Language::French {
+        "Cliquer ou saisir pour filtrer et choisir parmi les valeurs correspondantes"
+    } else {
+        "Click or type to filter and select from matching column values"
+    };
 
     ui.push_id(id_salt, |ui| {
-        ui.allocate_ui_with_layout(
+        let mut txt_id = id_salt.with("txt");
+        let mut edit_resp_opt: Option<egui::Response> = None;
+
+        let inner = ui.allocate_ui_with_layout(
             egui::vec2(ui.available_width(), 22.0),
             egui::Layout::left_to_right(egui::Align::Center),
             |ui| {
@@ -94,14 +106,15 @@ pub fn render_column_filter_row(
 
                 // Reserve 18px on the right so column layout never shifts when clear button appears
                 let edit_w = (ui.available_width() - 18.0).max(18.0);
+                txt_id = ui.make_persistent_id(id_salt.with("txt"));
                 let text_edit = ui.add_sized(
                     [edit_w, 18.0],
                     egui::TextEdit::singleline(&mut cf.pattern)
-                        .hint_text("...")
                         .clip_text(true)
                         .font(egui::TextStyle::Small)
-                        .id_source(id_salt.with("txt")),
-                );
+                        .id(txt_id),
+                )
+                .on_hover_text(input_tooltip);
 
                 if text_edit.changed() {
                     cf.active = !cf.pattern.trim().is_empty();
@@ -112,12 +125,26 @@ pub fn render_column_filter_row(
                     cf.active = false;
                     cf.operator = default_op;
                 }
+                edit_resp_opt = Some(text_edit);
             },
         );
+        let row_rect = inner.response.rect;
+        if let Some(ref edit_resp) = edit_resp_opt {
+            render_filter_autocomplete(
+                ui,
+                id_salt,
+                txt_id,
+                row_rect,
+                edit_resp,
+                cf,
+                lang,
+                collect_suggestions,
+            );
+        }
     });
 }
 
-/// Renders a 2-row (50px) table header cell with clickable sort toggle, right-click menu, and inline column filter.
+/// Renders a 2-row (50px) table header cell with clickable sort toggle, right-click menu, and inline autocomplete filter.
 #[allow(clippy::too_many_arguments)]
 pub fn render_generic_header_cell(
     ui: &mut egui::Ui,
@@ -129,6 +156,7 @@ pub fn render_generic_header_cell(
     sort_asc: &mut bool,
     filters: &mut BTreeMap<usize, ColumnFilter>,
     lang: Language,
+    collect_suggestions: &mut dyn FnMut(usize) -> Vec<String>,
 ) -> egui::Response {
     let t = lang.t();
     let is_sorted = col.sortable && *sort_col == col.col_idx;
@@ -186,7 +214,14 @@ pub fn render_generic_header_cell(
                 pattern: String::new(),
                 active: false,
             });
-            render_column_filter_row(ui, egui::Id::new(table_id).with(col.col_idx), cf, col.default_op, lang);
+            render_column_filter_row(
+                ui,
+                egui::Id::new(table_id).with(col.col_idx),
+                cf,
+                col.default_op,
+                lang,
+                &mut || collect_suggestions(col.col_idx),
+            );
         } else {
             ui.allocate_space(egui::vec2(ui.available_width().max(1.0), 22.0));
         }
@@ -233,45 +268,4 @@ pub fn render_generic_header_cell(
 
         title_resp
     }).inner
-}
-
-/// Counts how many columns currently have a non-empty active filter.
-pub fn active_filter_count(filters: &BTreeMap<usize, ColumnFilter>) -> usize {
-    filters.values().filter(|f| f.active && !f.pattern.trim().is_empty()).count()
-}
-
-/// Evaluates all active column filters lazily, avoiding allocations when no filter is active.
-pub fn matches_indexed_filters<F>(filters: &BTreeMap<usize, ColumnFilter>, mut extract_col: F) -> bool
-where
-    F: FnMut(usize) -> String,
-{
-    for (&col_idx, cf) in filters {
-        if cf.active && !cf.pattern.trim().is_empty() {
-            let val = extract_col(col_idx);
-            if !cf.matches(&val) {
-                return false;
-            }
-        }
-    }
-    true
-}
-
-/// Renders a compact clear-all badge when one or more column filters are active.
-pub fn render_active_filters_chip(
-    ui: &mut egui::Ui,
-    filters: &mut BTreeMap<usize, ColumnFilter>,
-    lang: Language,
-) {
-    let count = active_filter_count(filters);
-    if count == 0 {
-        return;
-    }
-    let lbl = if lang == Language::French {
-        format!("Filtres colonnes ({count}) [X]")
-    } else {
-        format!("Column filters ({count}) [X]")
-    };
-    if ui.small_button(egui::RichText::new(lbl).color(ThemeTokens::CYAN_EDGE).strong()).clicked() {
-        filters.clear();
-    }
 }

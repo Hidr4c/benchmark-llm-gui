@@ -9,6 +9,7 @@ const RUNTIME_FEEDS: &[&str] = &[
     "https://raw.githubusercontent.com/shvyac/awesome-local-llm/main/README.md",
     "https://raw.githubusercontent.com/rafska/awesome-local-llm/main/README.md",
     "https://raw.githubusercontent.com/janhq/awesome-local-ai/main/README.md",
+    "https://raw.githubusercontent.com/steven2358/awesome-generative-ai/master/README.md",
 ];
 
 pub struct RuntimeAdapter {
@@ -22,26 +23,33 @@ impl RuntimeAdapter {
 
     /// Dynamically discovers local inference software from live community catalogs, GitHub topic search & HF speed runs.
     pub async fn fetch_runtimes(&self) -> Result<Vec<LocalRuntimeProfile>, String> {
-        let (speed_stats, md_docs, gguf_search) = tokio::join!(
+        let (speed_stats, md_docs, gguf_search, comfy_search, media_search) = tokio::join!(
             self.fetch_backend_speed_stats(),
             self.fetch_markdown_feeds(),
             search_github_topic_repos(&self.client, "topic:gguf+stars:>1000", 25),
+            search_github_topic_repos(&self.client, "org:Comfy-Org+stars:>200", 8),
+            search_github_topic_repos(&self.client, "topic:stable-diffusion+stars:>10000", 12),
         );
 
         let allowed = [
-            "inference engines", "inference platforms", "serving frameworks",
-            "apple silicon", "edge", "desktop apps", "chat uis", "local-first", "user interfaces",
+            "inference engine", "inference ui", "inference platform", "serving framework",
+            "platforms / full solutions", "apple silicon", "edge", "desktop app", "chat ui",
+            "local-first", "user interface", "local llm deployment", "stable diffusion",
+            "text-to-image", "webuis", "image generation", "video", "diffusion", "audio", "speech",
         ];
         let denied = ["archived", "tutorials", "communities", "fine-tuning", "agent", "rag", "coding agents"];
 
         let mut ordered_candidates = Vec::new();
         let mut seen_slugs = HashSet::new();
-        for item in md_docs.into_iter().flat_map(|md| parse_awesome_markdown(&md, &allowed, &denied)).chain(gguf_search) {
+        let search_items = comfy_search.into_iter().chain(gguf_search).chain(media_search);
+        for item in md_docs.into_iter().flat_map(|md| parse_awesome_markdown(&md, &allowed, &denied).into_iter().take(65)).chain(search_items) {
             let desc_low = item.description.to_lowercase();
             let is_non_runtime = desc_low.contains("security")
                 || desc_low.contains("adversarial")
                 || desc_low.contains("fine-tuning")
-                || desc_low.contains("pretrain");
+                || desc_low.contains("pretrain")
+                || desc_low.contains("[archived]")
+                || desc_low.contains("superseded by");
             let key = item.slug.to_lowercase();
             if !is_non_runtime && seen_slugs.insert(key) {
                 ordered_candidates.push(item);
@@ -49,7 +57,7 @@ impl RuntimeAdapter {
         }
 
         // Preserve deterministic feed priority before capping discovered software entries
-        ordered_candidates.truncate(80);
+        ordered_candidates.truncate(160);
         let candidates = ordered_candidates;
 
         let slugs: Vec<String> = candidates.iter().map(|c| c.slug.clone()).collect();
@@ -62,6 +70,10 @@ impl RuntimeAdapter {
             let stars = meta.map(|m| m.stars).filter(|&s| s > 0).unwrap_or(c.inline_stars);
             let pushed = meta.map(|m| m.pushed_at.clone()).filter(|s| !s.is_empty()).unwrap_or(c.pushed_at.clone());
             let desc = meta.and_then(|m| m.description.clone()).filter(|d| !d.is_empty()).unwrap_or(c.description.clone());
+            let d_low = desc.to_lowercase();
+            if d_low.contains("fine-tune") || d_low.contains("fine-tuning") || d_low.contains("finetun") || d_low.contains("pretrain") || d_low.contains("reinforcement learning") {
+                continue;
+            }
             let license = meta.and_then(|m| m.license.clone()).or(c.license.clone()).unwrap_or_else(|| "Open-Source".into());
             let lang = meta.and_then(|m| m.language.clone()).or(c.language.clone()).unwrap_or_else(|| "Open-Source".into());
 
@@ -190,7 +202,11 @@ fn clean_runtime_display_name(raw_name: &str, slug: &str) -> String {
 
 fn classify_runtime_category(section: &str, blob: &str) -> String {
     let sec = section.to_lowercase();
-    if sec.contains("serving") || blob.contains("serving engine") || blob.contains("pagedattention") {
+    if blob.contains("diffusion") || blob.contains("comfyui") || blob.contains("video generation") || blob.contains("3d") {
+        "Media / Diffusion Pipeline".into()
+    } else if blob.contains("whisper") || blob.contains("speech") || blob.contains("tts") {
+        "Audio / Speech Engine".into()
+    } else if sec.contains("serving") || blob.contains("serving engine") || blob.contains("pagedattention") {
         "High-Throughput Server".into()
     } else if blob.contains("android") || blob.contains("ios") || blob.contains("smartphone") || blob.contains("off-grid") {
         "Mobile & Edge Runtime".into()
@@ -212,18 +228,24 @@ fn infer_capabilities(blob: &str) -> (bool, bool, bool, bool) {
         || blob.contains("apple silicon") || blob.contains("gguf") || blob.contains("ggml");
     let edge = mobile || is_core_runner || blob.contains("cpu") || blob.contains("edge") || blob.contains("arm")
         || blob.contains("raspberry") || blob.contains("gguf") || blob.contains("ggml") || blob.contains("bitnet");
-    let gpu = !mobile || blob.contains("cuda") || blob.contains("vulkan") || blob.contains("gpu");
+    let apple_only = (blob.contains("apple silicon") || blob.contains("mlx") || blob.contains("macos"))
+        && !blob.contains("cuda") && !blob.contains("vulkan") && !blob.contains("rocm")
+        && !blob.contains("windows") && !blob.contains("linux") && !blob.contains("docker");
+    let gpu = (!mobile && !apple_only) || blob.contains("cuda") || blob.contains("vulkan") || blob.contains("rocm");
     (gpu, apple, edge, mobile)
 }
 
 fn infer_backends(blob: &str) -> Vec<String> {
     let mut b = Vec::new();
     for (kw, tag) in [
-        ("cuda", "CUDA"), ("metal", "Metal"), ("mlx", "Apple MLX"), ("vulkan", "Vulkan"),
-        ("rocm", "ROCm"), ("sycl", "SYCL"), ("opencl", "OpenCL"), ("npu", "Mobile NPU"),
+        ("cuda", "CUDA"), ("vulkan", "Vulkan"), ("rocm", "ROCm"), ("metal", "Metal"),
+        ("mlx", "Apple MLX"), ("sycl", "SYCL"), ("opencl", "OpenCL"), ("npu", "Mobile NPU"),
         ("webgpu", "WebGPU"), ("onnx", "ONNX"), ("cpu", "CPU"),
     ] {
         if blob.contains(kw) { b.push(tag.to_string()); }
+    }
+    if blob.contains("gguf") && !b.iter().any(|t| t == "CUDA" || t == "Vulkan" || t == "CPU") {
+        b.push("CPU / Local GPU".into());
     }
     if b.is_empty() { b.push("CPU / Local GPU".into()); }
     b

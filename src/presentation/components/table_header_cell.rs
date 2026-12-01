@@ -5,6 +5,7 @@ use crate::presentation::components::filter_bar::FilterState;
 use crate::presentation::i18n::Language;
 use crate::presentation::theme::ThemeTokens;
 
+#[allow(clippy::too_many_arguments)]
 pub fn render_header_cell(
     ui: &mut egui::Ui,
     col_id: TableColumnId,
@@ -13,13 +14,14 @@ pub fn render_header_cell(
     default_order: SortOrder,
     filters: &mut FilterState,
     lang: Language,
+    collect_suggestions: &mut dyn FnMut() -> Vec<String>,
 ) -> egui::Response {
     let is_dragging_any_col = egui::DragAndDrop::has_payload_of_type::<TableColumnId>(ui.ctx());
 
     let (drop_resp, dropped_col) = ui.dnd_drop_zone::<TableColumnId, _>(
         egui::Frame::none(),
         |ui| {
-            render_header_cell_content(ui, col_id, label, sort_field, default_order, filters, lang)
+            render_header_cell_content(ui, col_id, label, sort_field, default_order, filters, lang, collect_suggestions)
         },
     );
 
@@ -41,6 +43,7 @@ pub fn render_header_cell(
     drop_resp.inner
 }
 
+#[allow(clippy::too_many_arguments)]
 fn render_header_cell_content(
     ui: &mut egui::Ui,
     col_id: TableColumnId,
@@ -49,6 +52,7 @@ fn render_header_cell_content(
     default_order: SortOrder,
     filters: &mut FilterState,
     lang: Language,
+    collect_suggestions: &mut dyn FnMut() -> Vec<String>,
 ) -> egui::Response {
     let t = lang.t();
     let is_sorted = sort_field == Some(filters.sort_field);
@@ -135,6 +139,7 @@ fn render_header_cell_content(
             cf,
             default_op,
             lang,
+            collect_suggestions,
         );
 
         // Context Menu (Right Click on Title/Cell)

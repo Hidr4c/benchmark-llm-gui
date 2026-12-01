@@ -258,6 +258,7 @@ fn test_tour_end_to_end_walkthrough_flow() {
     let mut sim_config = benchmark_llm_gui::domain::simulator::HardwareRigConfig::default();
     tour.check_and_update_sim_progress(&sim_config);
     sim_config.gpu = benchmark_llm_gui::domain::simulator::GpuTier::Rtx4090_24G;
+    sim_config.vram_gb = 24.0;
     tour.check_and_update_sim_progress(&sim_config);
     assert!(tour.completed_steps[8]);
     tour.update_transition(4.0, total_steps);
@@ -304,4 +305,61 @@ fn test_tour_step4_raw_sources_and_global_mode_compatibility() {
     tour.update_transition(4.0, total_steps);
     assert_eq!(tour.current_step, 4);
     assert_eq!(tour.transition_timer, None);
+}
+
+#[test]
+fn test_guide_ia_responsive_layout_stays_within_viewport_and_new_tab_labels() {
+    use benchmark_llm_gui::presentation::components::top_bar::AppTab;
+    use benchmark_llm_gui::presentation::components::tutorial_view::render_tutorial_view;
+    use benchmark_llm_gui::presentation::filtering::FilterState;
+    use eframe::egui;
+
+    assert_eq!(AppTab::Table.short_label(Language::French), "Modèles");
+    assert_eq!(AppTab::Table.short_label(Language::English), "Models");
+    assert_eq!(AppTab::Runtimes.short_label(Language::French), "Moteurs & Apps");
+    assert_eq!(AppTab::Runtimes.short_label(Language::English), "Engines & Apps");
+
+    let ctx = egui::Context::default();
+    let mut tour = TourState::default();
+    let mut active_tab = AppTab::Tutorial;
+    let mut filters = FilterState::default();
+
+    for lang in [Language::French, Language::English] {
+        let cg = lang.comp_guide();
+        assert!(!cg.app_map_title.is_empty());
+        assert!(!cg.mismatch_title.is_empty());
+        assert!(!cg.tab_sim_title.is_empty());
+        assert!(!cg.tab_models_title.is_empty());
+        assert!(!cg.tab_pareto_title.is_empty());
+        assert!(!cg.tab_comp_title.is_empty());
+        assert!(!cg.tab_harn_title.is_empty());
+        assert!(!cg.tab_run_title.is_empty());
+        assert!(!cg.tab_src_title.is_empty());
+    }
+
+    for lang in [Language::French, Language::English] {
+        for width in [720.0_f32, 1280.0_f32] {
+            for subtab in [0usize, 1usize] {
+                tour.tutorial_subtab = subtab;
+                let mut raw = egui::RawInput::default();
+                raw.screen_rect = Some(egui::Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(width, 820.0)));
+                let out = ctx.run(raw, |ctx| {
+                    egui::CentralPanel::default().show(ctx, |ui| {
+                        render_tutorial_view(ui, &mut tour, &mut active_tab, &mut filters, lang);
+                    });
+                });
+                assert!(!out.shapes.is_empty());
+                // Verify painted frames & text stay bounded within the window width (no off-screen overflow)
+                for clipped in &out.shapes {
+                    if let egui::epaint::Shape::Rect(r) = &clipped.shape {
+                        assert!(
+                            r.rect.right() <= width + 2.0,
+                            "Card rect overflowed viewport width {width}: right={} on subtab={subtab} lang={lang:?}",
+                            r.rect.right()
+                        );
+                    }
+                }
+            }
+        }
+    }
 }

@@ -265,16 +265,18 @@ pub fn render_graph_view(
 
         ui.ctx().memory_mut(|m| m.data.insert_temp(egui::Id::new("tour_result_graph_plot"), plot_resp.response.rect));
 
-        if plot_resp.response.clicked() {
+        if plot_resp.response.clicked() || plot_resp.response.double_clicked() {
             if let Some(next_id) = detect_clicked_model_id(&plot_resp, &plotted, all_models, selected_model_id.as_deref(), is_log_price) {
-                *selected_model_id = Some(next_id);
+                crate::presentation::components::detail_modal::handle_model_click(
+                    ui.ctx(), &next_id, plot_resp.response.interact_pointer_pos(), plot_resp.response.clicked(), plot_resp.response.double_clicked(), selected_model_id,
+                );
             }
         }
 
         render_champion_bar(ui, state, &plotted, all_models, filters, selected_model_id, t);
         if let Some(sel_id) = selected_model_id.as_deref() {
             if let Some(m) = all_models.iter().find(|m| &m.id == sel_id) {
-                render_inspection_card(ui, m, &plotted, all_models, filters, selected_model_id, t, is_log_price);
+                render_inspection_card(ui, m, &plotted, all_models, filters, selected_model_id, lang, is_log_price);
             }
         }
         render_pareto_chips(ui, state, &plotted, all_models, &pareto_indices, selected_model_id, t);

@@ -98,9 +98,9 @@ fn render_cell_by_column(
                     if is_first_row {
                         ui.ctx().memory_mut(|m| m.data.insert_temp(egui::Id::new("tour_target_model_name"), name_resp.rect));
                     }
-                    if name_resp.clicked() {
-                        *selected_model_id = Some(model.id.clone());
-                    }
+                    crate::presentation::components::detail_modal::handle_model_click(
+                        ui.ctx(), &model.id, name_resp.interact_pointer_pos(), name_resp.clicked(), name_resp.double_clicked(), selected_model_id,
+                    );
 
                     let issues = ModelConsistencyValidator::validate(model);
                     if let Some(first_issue) = issues.first() {
@@ -123,32 +123,20 @@ fn render_cell_by_column(
                     // Make remaining empty horizontal area inside Model cell clickable for inspection
                     let trail = ui.allocate_response(ui.available_size(), egui::Sense::click())
                         .on_hover_cursor(egui::CursorIcon::PointingHand);
-                    if trail.clicked() {
-                        *selected_model_id = Some(model.id.clone());
-                    }
+                    crate::presentation::components::detail_modal::handle_model_click(
+                        ui.ctx(), &model.id, trail.interact_pointer_pos(), trail.clicked(), trail.double_clicked(), selected_model_id,
+                    );
                 });
             });
         }
         TableColumnId::Modality => {
             row.col(|ui| {
-                ui.horizontal(|ui| {
-                    let mod_rgb = model.modality.badge_color_rgb();
-                    ui.label(egui::RichText::new(model.modality.tag_short()).size(10.5).strong().color(egui::Color32::from_rgb(mod_rgb.0, mod_rgb.1, mod_rgb.2)))
-                        .on_hover_text(model.modality.label());
-
-                    let is_redundant = matches!(
-                        (model.specialty, model.modality),
-                        (crate::domain::specialty::DomainSpecialty::VisionCreative, crate::domain::modality::ModelModality::Multimodal | crate::domain::modality::ModelModality::ImageGen)
-                        | (crate::domain::specialty::DomainSpecialty::VoiceSpeech, crate::domain::modality::ModelModality::AudioSpeech)
-                        | (crate::domain::specialty::DomainSpecialty::WorldModel3D, crate::domain::modality::ModelModality::ThreeDGen)
-                    );
-                    if model.specialty != crate::domain::specialty::DomainSpecialty::General && !is_redundant {
-                        let (sr, sg, sb) = model.specialty.badge_color_rgb();
-                        let spec_lbl = if lang == Language::French { model.specialty.label_fr() } else { model.specialty.label_en() };
-                        ui.label(egui::RichText::new(model.specialty.badge_text()).size(9.5).color(egui::Color32::from_rgb(sr, sg, sb)).strong())
-                            .on_hover_text(format!("{spec_lbl}"));
-                    }
-                });
+                let (sr, sg, sb) = model.specialty.badge_color_rgb();
+                let spec_lbl = if lang == Language::French { model.specialty.label_fr() } else { model.specialty.label_en() };
+                let badge = model.specialty.badge_text();
+                let tip = format!("{spec_lbl} ({})", model.modality.label());
+                ui.label(egui::RichText::new(badge).size(10.5).strong().color(egui::Color32::from_rgb(sr, sg, sb)))
+                    .on_hover_text(tip);
             });
         }
         TableColumnId::Year => {

@@ -28,9 +28,8 @@ pub fn render_searchable_combo(
         let edit_resp = ui.add(
             egui::TextEdit::singleline(query)
                 .id_source(format!("{id_salt}_input"))
-                .hint_text(hint)
                 .desired_width(width),
-        );
+        ).on_hover_text(hint);
         if edit_resp.gained_focus() {
             is_open = true;
             show_all = query.trim().is_empty()

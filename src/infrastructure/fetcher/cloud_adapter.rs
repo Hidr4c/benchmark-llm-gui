@@ -4,7 +4,7 @@ use serde::Deserialize;
 use crate::domain::modality::ModelModality;
 use crate::domain::model::{BenchmarkScores, ModelBenchmark};
 use crate::domain::specialty::DomainSpecialty;
-use super::helpers::{canonicalize_provider_slug, extract_dynamic_family, normalize};
+use super::helpers::{canonicalize_provider_slug, extract_dynamic_family, is_version_or_size_token, normalize};
 
 const LITELLM_PRICES_URL: &str = "https://raw.githubusercontent.com/BerriAI/litellm/main/model_prices_and_context_window.json";
 const OPENROUTER_MODELS_URL: &str = "https://openrouter.ai/api/v1/models";
@@ -25,13 +25,25 @@ struct OpenRouterResponse {
     pub data: Vec<OpenRouterItem>,
 }
 
+#[derive(Deserialize, Debug, Clone, Default)]
+struct OpenRouterArch {
+    #[serde(default)]
+    pub input_modalities: Vec<String>,
+    #[serde(default)]
+    pub output_modalities: Vec<String>,
+}
+
 #[derive(Deserialize, Debug, Clone)]
 struct OpenRouterItem {
     pub id: String,
     pub name: String,
+    #[serde(default)]
+    pub description: Option<String>,
     pub created: Option<i64>,
     pub context_length: Option<u32>,
     pub pricing: Option<OpenRouterPricing>,
+    #[serde(default)]
+    pub architecture: Option<OpenRouterArch>,
 }
 
 #[derive(Deserialize, Debug, Clone)]
@@ -67,7 +79,38 @@ impl CloudModelAdapter {
         (canonicalize_provider_slug(prefix), display_name.trim().to_string())
     }
 
-    /// Fetches dynamic cloud models across Text, Image, Video & Audio APIs (Zero Hardcoding).
+    fn resolve_modality(item: &OpenRouterItem, clean_name: &str, forced: Option<ModelModality>) -> ModelModality {
+        let desc = item.description.as_deref().unwrap_or("");
+        let arch = item.architecture.as_ref();
+        let has_out = |m: &str| arch.is_some_and(|a| a.output_modalities.iter().any(|x| x.eq_ignore_ascii_case(m)));
+        let has_in = |m: &str| arch.is_some_and(|a| a.input_modalities.iter().any(|x| x.eq_ignore_ascii_case(m)));
+
+        if let Some(f) = forced {
+            if f == ModelModality::AudioSpeech {
+                let d_low = format!("{} {} {desc}", item.id, clean_name).to_lowercase();
+                if ["music", "song", "instrumental", "lyria", "soundtrack", "melody"].iter().any(|w| d_low.contains(w)) {
+                    return ModelModality::MusicGen;
+                }
+            }
+            return f;
+        }
+        if has_out("video") { return ModelModality::VideoGen; }
+        if has_out("image") { return ModelModality::ImageGen; }
+        if has_out("audio") {
+            let d_low = format!("{} {} {desc}", item.id, clean_name).to_lowercase();
+            if ["music", "song", "instrumental", "lyria", "soundtrack"].iter().any(|w| d_low.contains(w)) {
+                return ModelModality::MusicGen;
+            }
+            return ModelModality::AudioSpeech;
+        }
+        let detected = ModelModality::detect(&item.id, clean_name, None, &[]);
+        if detected == ModelModality::Text && (has_in("image") || has_in("video")) {
+            return ModelModality::Multimodal;
+        }
+        detected
+    }
+
+    /// Fetches dynamic cloud models across Text, VLM, Image, Video, Music & Speech APIs (Zero Hardcoding).
     pub async fn fetch_cloud_models(&self) -> Result<Vec<ModelBenchmark>, String> {
         let (prices_res, llm_items, img_items, vid_items, aud_items) = tokio::join!(
             self.client.get(LITELLM_PRICES_URL).timeout(std::time::Duration::from_secs(10)).send(),
@@ -95,7 +138,7 @@ impl CloudModelAdapter {
         for (items, forced_modality) in batches {
             for item in items {
                 let low_id = item.id.to_lowercase();
-                if low_id.starts_with("openrouter/") || low_id.contains(":batch") || low_id.contains(":free") {
+                if low_id.starts_with("openrouter/") || low_id.contains(":batch") || low_id.contains(":free") || low_id.contains(":extended") || low_id.contains(":nitro") {
                     continue;
                 }
                 if !seen_ids.insert(item.id.clone()) {
@@ -109,9 +152,9 @@ impl CloudModelAdapter {
                 let slug_key = item.id.split('/').last().unwrap_or(&item.id);
                 let lite_entry = prices.get(slug_key).or_else(|| prices.get(&item.id));
 
-                let (mut in_p, mut out_p) = if let Some(p) = item.pricing {
-                    let pf = p.prompt.and_then(|s| s.parse::<f64>().ok()).filter(|&v| v > 0.0).map(|v| (v * 1_000_000.0) as f32);
-                    let cf = p.completion.and_then(|s| s.parse::<f64>().ok()).filter(|&v| v > 0.0).map(|v| (v * 1_000_000.0) as f32);
+                let (mut in_p, mut out_p) = if let Some(p) = &item.pricing {
+                    let pf = p.prompt.as_deref().and_then(|s| s.parse::<f64>().ok()).filter(|&v| v > 0.0).map(|v| (v * 1_000_000.0) as f32);
+                    let cf = p.completion.as_deref().and_then(|s| s.parse::<f64>().ok()).filter(|&v| v > 0.0).map(|v| (v * 1_000_000.0) as f32);
                     (pf, cf)
                 } else { (None, None) };
 
@@ -123,41 +166,40 @@ impl CloudModelAdapter {
                 }
 
                 let year = item.created.and_then(|ts| DateTime::from_timestamp(ts, 0)).map(|dt| dt.year().clamp(2023, 2027) as u16).unwrap_or(2026);
-                let modality = forced_modality.unwrap_or_else(|| ModelModality::detect(&item.id, &clean_name, None, &[]));
-                let is_flagship = low_id.contains("opus") || low_id.contains("ultra") || low_id.contains("max") || low_id.contains("large") || low_id.contains("carbon");
-                let is_advanced = low_id.contains("sonnet") || low_id.contains("pro") || low_id.contains("plus") || low_id.contains("thinking") || low_id.contains("coder");
-                let is_fast = low_id.contains("haiku") || low_id.contains("flash") || low_id.contains("mini") || low_id.contains("lite");
+                let modality = Self::resolve_modality(&item, &clean_name, forced_modality);
+                let slug_tokens: Vec<String> = slug_key.to_lowercase().split(|c: char| !c.is_alphanumeric()).filter(|s| !s.is_empty()).map(|s| s.to_string()).collect();
+                let has_tok = |needles: &[&str]| slug_tokens.iter().any(|t| needles.iter().any(|n| t == n));
+                let is_flagship = has_tok(&["opus", "ultra", "max", "large", "carbon", "flagship"]);
+                let is_advanced = has_tok(&["sonnet", "pro", "plus", "thinking", "coder", "codex", "reasoning"]);
+                let is_fast = has_tok(&["haiku", "flash", "mini", "lite", "nano", "turbo", "fast"]);
 
-                let base_score: f32 = match (year >= 2026, is_flagship, is_advanced, is_fast) {
-                    (true, true, _, _) => 88.0,
-                    (true, _, true, _) => 84.0,
-                    (true, _, _, true) => 78.0,
-                    (true, _, _, _) => 73.0,
-                    (false, true, _, _) => 80.0,
-                    (false, _, true, _) => 74.0,
-                    (false, _, _, true) => 68.0,
-                    (false, _, _, _) => 62.0,
+                let context_k = item.context_length.or_else(|| lite_entry.and_then(|e| e.max_tokens)).map(|c| (c / 1024).max(4)).unwrap_or(128);
+                let tier_prior: f32 = match (year >= 2026, is_flagship, is_advanced, is_fast) {
+                    (true, true, _, _) => 69.0,
+                    (true, _, true, _) => 66.0,
+                    (true, _, _, true) => 61.0,
+                    (true, _, _, _) => 58.0,
+                    (false, true, _, _) => 63.0,
+                    (false, _, true, _) => 59.0,
+                    (false, _, _, true) => 55.0,
+                    (false, _, _, _) => 52.0,
                 };
+                let ctx_bonus = ((context_k as f32).max(4.0).log2() * 0.4).clamp(0.5, 4.0);
+                let prior_score = ((tier_prior + ctx_bonus).clamp(50.0, 74.0) * 10.0).round() / 10.0;
 
-                let is_code_model = low_id.contains("coder") || low_id.contains("codex");
                 let norm_k = normalize(&clean_name);
-                let context_k = item.context_length
-                    .or_else(|| lite_entry.and_then(|e| e.max_tokens))
-                    .map(|c| (c / 1024).max(4))
-                    .unwrap_or(128);
-                let specialty = DomainSpecialty::detect_with_context(&norm_k, &clean_name, None, &[], "", None, modality);
+                let desc_txt = item.description.as_deref().unwrap_or("");
+                let specialty = DomainSpecialty::detect_with_context(&norm_k, &clean_name, None, &[], desc_txt, None, modality);
 
                 let mut family = extract_dynamic_family(&item.id, &clean_name);
-                // If stripped display title started with a short model code (e.g. "R1 0528", "H3", "o3"), recover full family from repo slug
-                if family.len() <= 2 || crate::infrastructure::fetcher::helpers::is_version_or_size_token(&family) {
+                if family.len() <= 2 || is_version_or_size_token(&family) {
                     let slug_fam = extract_dynamic_family(&item.id, slug_key);
-                    if slug_fam.len() >= 3 && !crate::infrastructure::fetcher::helpers::is_version_or_size_token(&slug_fam) {
+                    if slug_fam.len() >= 3 && !is_version_or_size_token(&slug_fam) {
                         family = slug_fam;
                     } else if prov != "Cloud" && prov != "Cloud Media" {
                         family = prov.split_whitespace().next().unwrap_or(&family).to_string();
                     }
                 }
-                let is_text_or_mm = matches!(modality, ModelModality::Text | ModelModality::Multimodal);
                 models.push(ModelBenchmark {
                     id: item.id.clone(),
                     name: clean_name,
@@ -166,16 +208,7 @@ impl CloudModelAdapter {
                     vram_rec_gb: 0.0,
                     tokens_per_sec: Some(if is_fast { 135.0 } else if is_flagship { 80.0 } else { 95.0 }),
                     tps_hardware: Some(format!("API Cloud ({prov})")),
-                    scores: BenchmarkScores {
-                        open_llm: if is_text_or_mm { Some(base_score) } else { None },
-                        coding: if is_text_or_mm { Some(base_score + if is_code_model { 4.0 } else { 1.0 }) } else { None },
-                        agentic: if is_text_or_mm { Some(base_score + 0.5) } else { None },
-                        image_bench: if modality == ModelModality::ImageGen { Some(base_score) } else { None },
-                        video_bench: if modality == ModelModality::VideoGen { Some(base_score) } else { None },
-                        audio_bench: if modality == ModelModality::AudioSpeech { Some(base_score) } else { None },
-                        average: Some(base_score),
-                        ..Default::default()
-                    },
+                    scores: BenchmarkScores { average: Some(prior_score), ..Default::default() },
                     downloads: 5_000_000,
                     likes: 10_000,
                     hf_url: format!("https://openrouter.ai/models/{}", item.id),

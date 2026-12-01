@@ -47,7 +47,7 @@ pub fn parse_awesome_markdown(
         if !allowed_sections.is_empty() && !allowed_sections.iter().any(|a| sec_low.contains(a)) {
             continue;
         }
-        if !(trimmed.starts_with('-') || trimmed.starts_with('*')) {
+        if !(trimmed.starts_with('-') || trimmed.starts_with('*') || trimmed.starts_with("| [")) {
             continue;
         }
 

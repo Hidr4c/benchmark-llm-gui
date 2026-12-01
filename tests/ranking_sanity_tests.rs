@@ -173,3 +173,133 @@ fn test_video_image_audio_dedicated_benchmarks_no_open_llm_pollution() {
     assert_eq!(loaded[1].scores.image_bench, Some(81.0));
     assert_eq!(loaded[2].scores.audio_bench, Some(74.2));
 }
+
+#[test]
+fn test_cloud_confidence_and_modality_size_fallback_coherence() {
+    use benchmark_llm_gui::domain::model::SourceSelection;
+    use benchmark_llm_gui::domain::scoring::ScoreConfidence;
+    use benchmark_llm_gui::infrastructure::fetcher::helpers::estimate_gguf_size_for_modality;
+
+    // 1. Unbenchmarked Cloud endpoint (name prior only in `average`) MUST NOT receive High confidence
+    let cloud_unverified = ModelBenchmark {
+        id: "minimax/minimax-m3.1-flash".into(),
+        name: "MiniMax M3.1 Flash".into(),
+        is_cloud: true,
+        scores: BenchmarkScores { average: Some(67.0), ..Default::default() },
+        ..Default::default()
+    };
+    let bd_unverified = cloud_unverified.score_breakdown(&SourceSelection::default()).expect("score");
+    assert_eq!(bd_unverified.confidence, ScoreConfidence::Low);
+    assert!(bd_unverified.final_score < 65.0);
+
+    // 2. LMArena + WebDev verified Cloud model receives Medium (1.0x); 3+ concordant pillars -> High
+    let cloud_two_sources = ModelBenchmark {
+        id: "anthropic/claude-sonnet".into(),
+        name: "Claude Sonnet".into(),
+        is_cloud: true,
+        scores: BenchmarkScores { open_llm: Some(86.0), coding: Some(85.0), average: Some(86.0), ..Default::default() },
+        ..Default::default()
+    };
+    let bd_two = cloud_two_sources.score_breakdown(&SourceSelection::default()).expect("score");
+    assert_eq!(bd_two.confidence, ScoreConfidence::Medium);
+    assert!(bd_two.final_score > 80.0);
+
+    let cloud_three_sources = ModelBenchmark {
+        id: "anthropic/claude-opus".into(),
+        name: "Claude Opus".into(),
+        is_cloud: true,
+        scores: BenchmarkScores { open_llm: Some(88.0), coding: Some(87.0), real_world: Some(85.0), ..Default::default() },
+        ..Default::default()
+    };
+    let bd_three = cloud_three_sources.score_breakdown(&SourceSelection::default()).expect("score");
+    assert_eq!(bd_three.confidence, ScoreConfidence::High);
+    assert!(bd_three.final_score > 84.0);
+
+    // 3. Modality-aware weight sizes never drop untagged Video/Image/Flagship models onto fake 3.5GB Pi tier
+    assert!(estimate_gguf_size_for_modality(None, "Wan2.1", ModelModality::VideoGen) >= 12.0);
+    assert!(estimate_gguf_size_for_modality(None, "Qwen-Image-2.1", ModelModality::ImageGen) >= 8.0);
+    assert!(estimate_gguf_size_for_modality(None, "DeepSeek-V4", ModelModality::Text) >= 8.0);
+    assert!(estimate_gguf_size_for_modality(None, "Acme-Nano", ModelModality::Text) <= 3.0);
+}
+
+#[test]
+#[ignore = "Live network model sync coherence smoke test"]
+fn test_live_model_sync_coherence_smoke() {
+    use benchmark_llm_gui::domain::traits::IModelFetcher;
+    use benchmark_llm_gui::infrastructure::fetcher::unifier::LiveModelFetcher;
+
+    let rt = tokio::runtime::Runtime::new().unwrap();
+    let fetcher = LiveModelFetcher::default();
+    let models = rt.block_on(fetcher.fetch_and_unify()).expect("LiveModelFetcher fetch_and_unify failed");
+    println!("LIVE unified models: {}", models.len());
+    assert!(models.len() >= 500);
+
+    let default_35 = models.iter().filter(|m| !m.is_cloud && (m.size_gb - 3.5).abs() < 0.05).count();
+    println!("Local fallback 3.5GB count: {}", default_35);
+    assert!(default_35 < 20, "Too many untagged 3.5GB fallbacks remaining: {default_35}");
+
+    if let Some(flash_next) = models.iter().find(|m| m.name.contains("Qwen3.8-Flash-Next")) {
+        println!("Qwen3.8-Flash-Next size_gb={:.1} param_b={:?}", flash_next.size_gb, flash_next.param_count_b);
+        assert!(flash_next.size_gb > 50.0, "180B MoE must not fall back to tiny edge size");
+    }
+
+    if let Some(mm) = models.iter().find(|m| m.id == "minimax/minimax-m3.1-flash") {
+        println!("minimax/minimax-m3.1-flash score={:?} open_llm={:?} coding={:?}", mm.intelligence(), mm.scores.open_llm, mm.scores.coding);
+        assert!(mm.intelligence().unwrap_or(0.0) < 85.0, "MiniMax Flash must not receive substring flagship inflation");
+    }
+}
+
+#[test]
+fn test_modality_separation_and_false_positive_guards() {
+    use benchmark_llm_gui::domain::specialty::DomainSpecialty;
+    use benchmark_llm_gui::infrastructure::fetcher::helpers::normalize_arena_key;
+    use benchmark_llm_gui::infrastructure::fetcher::unifier_external::{safe_fuzzy_find, version_digits_match};
+    use std::collections::HashMap;
+
+    // 1. "inkling" must never match video keyword "kling"
+    let inkling_mod = ModelModality::detect("thinkingmachines/Inkling-2-Small", "Inkling 2 Small", None, &[]);
+    assert_eq!(inkling_mod, ModelModality::Text);
+    assert_eq!(ModelModality::detect("kuaishou/kling-video-v2", "Kling Video v2", None, &[]), ModelModality::VideoGen);
+
+    // 2. Video models with "(Audio)" stay strictly in VideoGeneration
+    let veo_mod = ModelModality::detect("lmarena/veo31audio1080p", "Veo 3.1 (Audio, 1080p)", None, &[]);
+    assert_eq!(veo_mod, ModelModality::VideoGen);
+    assert_eq!(
+        DomainSpecialty::detect_with_context("lmarena/veo31audio1080p", "Veo 3.1 (Audio, 1080p)", None, &[], "", None, veo_mod),
+        DomainSpecialty::VideoGeneration
+    );
+
+    // 3. Music Generation strictly separated from Voice & Speech
+    let music_mod = ModelModality::detect("Serveurperso/ACE-Step-1.5-GGUF", "ACE-Step 1.5", Some("text-to-audio"), &["text-to-music".into()]);
+    let lyria_mod = ModelModality::detect("google/lyria-3-pro-preview", "Lyria 3 Pro Preview", None, &[]);
+    let voice_mod = ModelModality::detect("ResembleAI/chatterbox", "chatterbox", Some("text-to-speech"), &[]);
+    assert_eq!(music_mod, ModelModality::MusicGen);
+    assert_eq!(lyria_mod, ModelModality::MusicGen);
+    assert_eq!(voice_mod, ModelModality::AudioSpeech);
+    assert_eq!(
+        DomainSpecialty::detect_with_context("google/lyria-3-pro-preview", "Lyria 3 Pro", None, &[], "", None, lyria_mod),
+        DomainSpecialty::SongVocals
+    );
+    assert_eq!(
+        DomainSpecialty::detect_with_context("facebook/musicgen-medium", "MusicGen Medium", Some("text-to-audio"), &[], "", None, ModelModality::MusicGen),
+        DomainSpecialty::MusicCreation
+    );
+
+    // 4. DNA / Genomics strict guards: zero false positives on "Medium" or high GPQA, real DNA/Bio matches
+    let mistral_med = ModelBenchmark {
+        id: "mistralai/mistral-medium-3-5".into(),
+        name: "Mistral Medium 3.5".into(),
+        scores: BenchmarkScores { gpqa: Some(72.0), ..Default::default() },
+        ..Default::default()
+    };
+    assert!(!DomainSpecialty::GenomicsBio.matches_model(&mistral_med));
+    let evo2_spec = DomainSpecialty::detect("arcinstitute/evo2_40b", "evo2 40b", None, &["genomics".into()], "DNA foundation model");
+    assert_eq!(evo2_spec, DomainSpecialty::GenomicsBio);
+
+    // 5. Generic version-safe matching across arenas
+    assert!(!version_digits_match("qwen38", "qwen35"));
+    assert!(!version_digits_match("opus55", "opus5"));
+    let mut map = HashMap::new();
+    map.insert(normalize_arena_key("Gemini 4 Carbon (High)"), 92.5_f32);
+    assert_eq!(safe_fuzzy_find(&map, "Gemini 4 Carbon", "google/gemini-4-carbon"), Some(&92.5_f32));
+}

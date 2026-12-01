@@ -1,5 +1,7 @@
 use eframe::egui;
 use crate::domain::harness::{compare_harnesses_by_model, HarnessSnapshotData};
+use crate::domain::harness_theme::HarnessTheme;
+use crate::presentation::components::harness_theme_bar::render_harness_theme_bar;
 use crate::presentation::components::harnesses_catalog::render_harness_catalog_tab;
 use crate::presentation::components::searchable_combo::{render_searchable_combo, ComboOption};
 use crate::presentation::i18n::Language;
@@ -15,6 +17,7 @@ pub fn render_harnesses_view(
     let eco = lang.eco();
     let is_fr = lang == Language::French;
     let subtab_key = egui::Id::new("harness_subtab_idx");
+    let theme_key = egui::Id::new("harness_theme_filter");
     let model_key_id = egui::Id::new("harness_selected_model");
     let model_q_key = egui::Id::new("harness_model_search");
     let harn_filter_id = egui::Id::new("harness_cmp_filter");
@@ -23,6 +26,7 @@ pub fn render_harnesses_view(
     let search_key = egui::Id::new("harness_search_query");
 
     let mut subtab = ui.ctx().memory_mut(|m| m.data.get_temp::<usize>(subtab_key)).unwrap_or(0);
+    let mut theme_filter = ui.ctx().memory_mut(|m| m.data.get_temp::<Option<HarnessTheme>>(theme_key)).unwrap_or(None);
     let mut sel_model = ui.ctx().memory_mut(|m| m.data.get_temp::<String>(model_key_id)).unwrap_or_default();
     let mut model_q = ui.ctx().memory_mut(|m| m.data.get_temp::<String>(model_q_key)).unwrap_or_default();
     let mut harn_q = ui.ctx().memory_mut(|m| m.data.get_temp::<String>(harn_filter_id)).unwrap_or_default();
@@ -41,7 +45,7 @@ pub fn render_harnesses_view(
     });
     ui.label(egui::RichText::new(eco.harn_subtitle).color(ThemeTokens::TEXT_SECONDARY).size(12.0));
     render_harness_sources_bar(ui, is_fr);
-    ui.add_space(6.0);
+    ui.add_space(4.0);
 
     if data.profiles.is_empty() && data.runs.is_empty() {
         egui::Frame::group(ui.style()).fill(ThemeTokens::BG_CARD).inner_margin(16.0).show(ui, |ui| {
@@ -54,6 +58,17 @@ pub fn render_harnesses_view(
         return;
     }
 
+    let prev_theme = theme_filter;
+    render_harness_theme_bar(ui, &mut theme_filter, &data.profiles, lang);
+    if theme_filter != prev_theme {
+        if let Some(t) = theme_filter {
+            if !data.runs.iter().any(|r| r.theme == t) {
+                subtab = 1;
+            }
+        }
+    }
+    ui.add_space(4.0);
+
     ui.horizontal(|ui| {
         if ui.selectable_label(subtab == 0, egui::RichText::new(eco.harn_subtab_compare).strong()).clicked() { subtab = 0; }
         ui.add_space(8.0);
@@ -61,16 +76,30 @@ pub fn render_harnesses_view(
     });
     ui.separator();
 
-    if subtab == 0 {
+    let has_runs_for_theme = match theme_filter {
+        Some(t) => data.runs.iter().any(|r| r.theme == t),
+        None => !data.runs.is_empty(),
+    };
+    if subtab == 0 && has_runs_for_theme {
         egui::ScrollArea::vertical().show(ui, |ui| {
-            render_same_model_comparator(ui, data, &mut sel_model, &mut model_q, &mut harn_q, &mut harn_sel, is_fr);
+            render_same_model_comparator(ui, data, theme_filter, &mut sel_model, &mut model_q, &mut harn_q, &mut harn_sel, is_fr);
         });
     } else {
-        render_harness_catalog_tab(ui, data, &mut cat_idx, &mut search, is_fr);
+        if subtab == 0 && !has_runs_for_theme {
+            let note = if is_fr {
+                "Aucun duel chiffré multi-harnais pour ce thème — Affichage direct des applications & workflows découverts :"
+            } else {
+                "No multi-harness benchmark duels for this theme yet — Showing discovered apps & workflow harnesses directly:"
+            };
+            ui.label(egui::RichText::new(note).size(11.5).color(ThemeTokens::CYAN_EDGE));
+            ui.add_space(2.0);
+        }
+        render_harness_catalog_tab(ui, data, theme_filter, &mut cat_idx, &mut search, is_fr);
     }
 
     ui.ctx().memory_mut(|m| {
         m.data.insert_temp(subtab_key, subtab);
+        m.data.insert_temp(theme_key, theme_filter);
         m.data.insert_temp(model_key_id, sel_model);
         m.data.insert_temp(model_q_key, model_q);
         m.data.insert_temp(harn_filter_id, harn_q);
@@ -86,10 +115,16 @@ fn render_harness_sources_bar(ui: &mut egui::Ui, is_fr: bool) {
         let sources = [
             ("SWE-bench", "https://www.swebench.com/"),
             ("Terminal-Bench 2.0", "https://www.tbench.ai/leaderboard/terminal-bench/2.0"),
-            ("Terminal-Bench 1.0", "https://www.tbench.ai/leaderboard/terminal-bench/1.0"),
             ("Cline / OpenCode CSV", "https://github.com/cline/benchmark-results"),
             ("KiloBench", "https://kilo.ai/kilobench"),
             ("Aider Polyglot", "https://aider.chat/docs/leaderboards/"),
+            ("ComfyUI Desktop", "https://github.com/Comfy-Org/Comfy-Desktop"),
+            ("ComfyUI Workflows", "https://github.com/Comfy-Org/workflow_templates"),
+            ("ComfyUI Manager", "https://github.com/Comfy-Org/ComfyUI-Manager"),
+            ("GitHub Comfy/Video/3D", "https://github.com/topics/comfyui"),
+            ("LMArena Media", "https://lmarena.ai/"),
+            ("VBench Video", "https://huggingface.co/spaces/Vchitect/VBench_Leaderboard"),
+            ("TTS Arena", "https://huggingface.co/spaces/TTS-AGI/TTS-Arena"),
         ];
         for (lbl, url) in sources {
             if ui.small_button(egui::RichText::new(lbl).size(10.5).color(ThemeTokens::CYAN_EDGE)).clicked() {
@@ -102,23 +137,34 @@ fn render_harness_sources_bar(ui: &mut egui::Ui, is_fr: bool) {
 fn render_same_model_comparator(
     ui: &mut egui::Ui,
     data: &HarnessSnapshotData,
+    active_theme: Option<HarnessTheme>,
     sel_model: &mut String,
     model_q: &mut String,
     harn_q: &mut String,
     harn_sel: &mut Option<String>,
     is_fr: bool,
 ) {
-    let all_groups = compare_harnesses_by_model(&data.runs, 1);
+    let themed_runs: Vec<_> = match active_theme {
+        Some(t) => data.runs.iter().filter(|r| r.theme == t).cloned().collect(),
+        None => data.runs.clone(),
+    };
+    let all_groups = compare_harnesses_by_model(&themed_runs, 1);
     if all_groups.is_empty() {
-        ui.label(if is_fr { "Aucun run public indexé." } else { "No public runs indexed." });
+        let msg = if is_fr {
+            "Aucun run quantitatif public indexé pour ce thème (consultez l'onglet Catalogue & Notes pour voir tous les harnais découverts)."
+        } else {
+            "No quantitative benchmark runs indexed yet for this theme (switch to Harnesses Catalog tab to browse discovered tools)."
+        };
+        ui.label(egui::RichText::new(msg).color(ThemeTokens::TEXT_MUTED));
         return;
     }
 
-    let model_options: Vec<ComboOption> = all_groups.iter().map(|g| ComboOption {
+    let mut model_options: Vec<ComboOption> = all_groups.iter().map(|g| ComboOption {
         key: g.model_key.clone(),
         label: format!("{} ({} runs, +{:.1} pts)", g.model_name, g.entries.len(), g.spread_pts),
         search_blob: format!("{} {}", g.model_name, g.model_key).to_lowercase(),
     }).collect();
+    model_options.sort_by(|a, b| a.label.to_lowercase().cmp(&b.label.to_lowercase()));
 
     let mut harness_names: Vec<String> = data.runs.iter().map(|r| r.harness_name.clone()).collect();
     harness_names.sort_by_key(|s| s.to_lowercase());
@@ -217,6 +263,7 @@ fn render_same_model_comparator(
         egui::Frame::group(ui.style()).fill(ThemeTokens::BG_CARD).inner_margin(10.0).show(ui, |ui| {
             ui.horizontal(|ui| {
                 ui.label(egui::RichText::new(format!("#{} {}", rank + 1, run.harness_name)).strong().size(14.0).color(ThemeTokens::TEXT_PRIMARY));
+                ui.label(egui::RichText::new(format!("[{}]", run.theme.short_tag())).size(10.5).strong().color(ThemeTokens::harness_theme_color(run.theme)));
                 ui.label(egui::RichText::new(format!("[{}]", run.suite)).size(11.0).color(ThemeTokens::CYAN_EDGE));
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     if let Some(cost) = run.cost_usd {

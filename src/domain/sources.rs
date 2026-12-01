@@ -46,20 +46,20 @@ impl BenchmarkSourceInfo {
         let mut sources = vec![
             // 1. General & Academic
             BenchmarkSourceInfo {
-                name: "Open LLM Leaderboard (v2 & v3 Datasets API)",
+                name: "Open LLM Leaderboard (v2 Archive)",
                 category: SourceCategory::AcademicGeneral,
                 url: "https://huggingface.co/api/datasets/open-llm-leaderboard/contents/leaderboard",
-                description: "World reference benchmark hosted by Hugging Face, queried via datasets-server API.",
-                metrics_measured: "MMLU-PRO (Advanced Knowledge), IFEval (Instructions), BBH (Reasoning), MATH Lvl 5, GPQA.",
+                description: "Historical Hugging Face open leaderboard dataset (2024 archive); supplemented live by 2026 HF Official Leaderboards.",
+                metrics_measured: "MMLU-PRO, IFEval, BBH, MATH Lvl 5, GPQA (legacy 2024 baseline).",
                 is_connected_live: true,
             },
             BenchmarkSourceInfo {
-                name: "LiveBench (Contamination-Resistant)",
+                name: "LiveBench (Gated Hugging Face Dataset)",
                 category: SourceCategory::AcademicGeneral,
                 url: "https://livebench.ai/",
-                description: "Monthly benchmark featuring post-cutoff questions to mitigate memorization and contamination.",
-                metrics_measured: "Reasoning, mathematics, coding, and comprehension without pre-training data leakage.",
-                is_connected_live: true,
+                description: "Monthly contamination-resistant evaluation (requires Hugging Face Hub auth token; covered via AIIQ LiveCodeBench/GPQA).",
+                metrics_measured: "Reasoning, math & coding.",
+                is_connected_live: false,
             },
             BenchmarkSourceInfo {
                 name: "ARC-AGI-2 (Abstract Reasoning)",
@@ -258,20 +258,20 @@ impl BenchmarkSourceInfo {
                 is_connected_live: true,
             },
             BenchmarkSourceInfo {
-                name: "Artificial Analysis (LLM Quality & Speed Index)",
+                name: "Artificial Analysis (Public v2 Endpoint Retired)",
                 category: SourceCategory::CloudProprietary,
-                url: "https://artificialanalysis.ai/api/v2/data/llms/models",
-                description: "Independent evaluation tracking median speed, latency, and composite intelligence index.",
-                metrics_measured: "Quality index, median output tokens/s, time to first token, pricing.",
-                is_connected_live: true,
+                url: "https://artificialanalysis.ai/leaderboards/models",
+                description: "Direct `/api/v2/data/llms/models` endpoint returns HTTP 410 Gone; GDPval & AA metrics ingested live via AIIQ.",
+                metrics_measured: "Quality index, median output tokens/s, GDPval-AA v2.",
+                is_connected_live: false,
             },
             BenchmarkSourceInfo {
-                name: "LMSYS Chatbot Arena (Daily Snapshots JSON & API)",
+                name: "LMSYS Arena (Legacy Wulong Mirror — Rate Limited)",
                 category: SourceCategory::CloudProprietary,
                 url: "https://api.wulong.dev/arena-ai-leaderboards/v1/leaderboard?name=text",
-                description: "Crowdsourced blind human preference tournament via daily JSON snapshots and REST API.",
-                metrics_measured: "Human preference Bradley-Terry ELO rating.",
-                is_connected_live: true,
+                description: "Superseded by the direct official Hugging Face `lmarena-ai/leaderboard-dataset` API.",
+                metrics_measured: "Human preference ELO rating.",
+                is_connected_live: false,
             },
         ];
         sources.extend(crate::domain::sources_ecosystem::ecosystem_sources());

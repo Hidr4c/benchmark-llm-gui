@@ -1,7 +1,6 @@
 use eframe::egui;
 use crate::domain::license::LicenseCategory;
-use crate::domain::modality::ModelModality;
-use crate::presentation::filtering::{ConfidenceFilter, FilterState, ModalityFilter};
+use crate::presentation::filtering::{ConfidenceFilter, FilterState};
 use crate::presentation::i18n::Language;
 use crate::presentation::theme::ThemeTokens;
 
@@ -70,28 +69,7 @@ pub fn render_advanced_panel(
                 ui.separator();
                 ui.add_space(6.0);
 
-                // 2. Modality
-                ui.label(egui::RichText::new(adv.lbl_modality).size(11.5).color(ThemeTokens::TEXT_MUTED));
-                let mod_lbl = match filters.modality {
-                    ModalityFilter::All => t.mod_all,
-                    ModalityFilter::Specific(m) => m.label(),
-                };
-                egui::ComboBox::from_id_salt("adv_modality_combo")
-                    .selected_text(mod_lbl)
-                    .width(125.0)
-                    .show_ui(ui, |ui| {
-                        if ui.selectable_label(filters.modality == ModalityFilter::All, t.mod_all).clicked() { filters.modality = ModalityFilter::All; }
-                        for m in ModelModality::all() {
-                            if ui.selectable_label(filters.modality == ModalityFilter::Specific(m), m.label()).clicked() { filters.modality = ModalityFilter::Specific(m); }
-                        }
-                    });
-
-
-                ui.add_space(6.0);
-                ui.separator();
-                ui.add_space(6.0);
-
-                // 4. Family / Architecture (100% Dynamic from loaded catalog)
+                // 2. Family / Architecture (100% Dynamic from loaded catalog)
                 ui.label(egui::RichText::new(adv.lbl_family).size(11.5).color(ThemeTokens::TEXT_MUTED));
                 egui::ComboBox::from_id_salt("adv_family_combo")
                     .selected_text(&filters.selected_family)

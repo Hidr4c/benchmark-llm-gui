@@ -63,9 +63,9 @@ pub const FR_TOOLS_GUIDE: LocalToolsTranslations = LocalToolsTranslations {
     step2_title: "2. Vérifiez la VRAM de votre machine",
     step2_desc: "Cliquez sur [ Détecter mon PC ] dans le menu supérieur de cette application pour connaître immédiatement votre enveloppe VRAM et mémoire vive.",
     step3_title: "3. Téléchargez un modèle compatible avec votre RAM",
-    step3_desc: "Consultez l'onglet Benchmark : choisissez un modèle vert/bleu adapté à votre mémoire (ex: Qwen 2.5 7B pour 8 Go VRAM, Qwen 32B pour 24 Go).",
+    step3_desc: "Consultez les onglets Simulateur et Modèles : choisissez un modèle adapté à votre mémoire + vérifiez ses meilleurs Moteurs & Apps et Harnais IA.",
     step4_title: "4. Lancez et connectez à vos applications préférées",
-    step4_desc: "LM Studio et Ollama fournissent un serveur local compatible OpenAI. Connectez-y vos extensions (Continue.dev dans VSCode, Chatbox, Obsidian, Open WebUI) !",
+    step4_desc: "LM Studio, Ollama, ComfyUI et llama.cpp fournissent des APIs locales (OpenAI / MCP). Connectez-y vos agents CLI/IDE (Claude Code, Cline, Continue, Open WebUI) !",
 };
 
 pub const EN_TOOLS_GUIDE: LocalToolsTranslations = LocalToolsTranslations {
@@ -91,9 +91,9 @@ pub const EN_TOOLS_GUIDE: LocalToolsTranslations = LocalToolsTranslations {
     step2_title: "2. Check your hardware VRAM budget",
     step2_desc: "Click [ Auto-Detect PC ] in the top bar of this application to instantly profile your available GPU VRAM and system memory.",
     step3_title: "3. Download a model that fits your memory",
-    step3_desc: "Browse the Benchmark tab: pick a model that matches your tier (e.g. Qwen 2.5 7B for 8 GB VRAM, Qwen 32B for 24 GB).",
+    step3_desc: "Browse the Simulator and Models tabs: pick a compatible model for your tier and inspect its top Engines & Apps and AI Harnesses.",
     step4_title: "4. Connect to your daily tools",
-    step4_desc: "Both LM Studio and Ollama provide an OpenAI-compatible local server. Hook it up to VSCode (Continue.dev), Chatbox, Obsidian, or Open WebUI!",
+    step4_desc: "LM Studio, Ollama, ComfyUI, and llama.cpp expose local servers. Connect them to your coding harnesses and workflows (Cline, Continue, Open WebUI)!",
 };
 
 pub const TOOLS_LIST: [ToolCardData; 7] = [

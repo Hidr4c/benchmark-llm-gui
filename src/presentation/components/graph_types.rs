@@ -157,9 +157,11 @@ pub fn render_inspection_card(
     all_models: &[ModelBenchmark],
     filters: &FilterState,
     selected_model_id: &mut Option<String>,
-    t: &crate::presentation::i18n::Translations,
+    lang: crate::presentation::i18n::Language,
     is_log_price: bool,
 ) {
+    let t = lang.t();
+    let eco = lang.eco();
     ui.add_space(4.0);
     eframe::egui::Frame::group(ui.style())
         .fill(crate::presentation::theme::ThemeTokens::BG_CARD)
@@ -171,10 +173,9 @@ pub fn render_inspection_card(
                 ui.label(eframe::egui::RichText::new(format!("({}, {})", m.family, m.release_year_label())).color(crate::presentation::theme::ThemeTokens::CYAN_EDGE).strong());
                 ui.with_layout(eframe::egui::Layout::right_to_left(eframe::egui::Align::Center), |ui| {
                     if ui.button(t.close_inspection).clicked() { *selected_model_id = None; }
+                    if ui.button(eframe::egui::RichText::new(eco.sim_btn_open_detail).color(crate::presentation::theme::ThemeTokens::CYAN_EDGE)).clicked() { crate::presentation::components::detail_modal::request_open_detail_modal(ui.ctx()); }
                     if let Some(tag) = &m.ollama_tag {
-                        if ui.button(t.copy_ollama).on_hover_text(format!("ollama run {tag}")).clicked() {
-                            ui.output_mut(|o| o.copied_text = format!("ollama run {tag}"));
-                        }
+                        if ui.button(t.copy_ollama).on_hover_text(format!("ollama run {tag}")).clicked() { ui.output_mut(|o| o.copied_text = format!("ollama run {tag}")); }
                     }
                     if ui.button(t.view_online).clicked() { let _ = open::that(&m.hf_url); }
                 });
@@ -218,10 +219,7 @@ pub fn render_inspection_card(
                     ui.horizontal_wrapped(|ui| {
                         ui.label(eframe::egui::RichText::new(format!(" {} co-localisés :", co_located.len())).strong().color(crate::presentation::theme::ThemeTokens::CYAN_EDGE));
                         for cp in co_located {
-                            let is_cur = all_models[cp.index].id == m.id;
-                            if ui.selectable_label(is_cur, format!("{} ({:.1} pts)", cp.name, cp.score)).clicked() {
-                                *selected_model_id = Some(all_models[cp.index].id.clone());
-                            }
+                            if ui.selectable_label(all_models[cp.index].id == m.id, format!("{} ({:.1} pts)", cp.name, cp.score)).clicked() { *selected_model_id = Some(all_models[cp.index].id.clone()); }
                         }
                     });
                 }

@@ -37,20 +37,20 @@ impl AppTab {
         let eco = lang.eco();
         match lang {
             Language::French => match self {
-                Self::Table => "Classement",
-                Self::Graph => "Graphique Pareto",
-                Self::Comparator => "Comparateur VS",
                 Self::Simulator => "Simulateur",
+                Self::Table => "Modèles",
+                Self::Graph => "Pareto",
+                Self::Comparator => "Comparateur VS",
                 Self::Harnesses => eco.tab_harnesses_short,
                 Self::Runtimes => eco.tab_runtimes_short,
                 Self::Sources => "Sources",
                 Self::Tutorial => "Guide IA",
             },
             Language::English => match self {
-                Self::Table => "Rankings",
-                Self::Graph => "Pareto Chart",
-                Self::Comparator => "VS Comparator",
                 Self::Simulator => "Simulator",
+                Self::Table => "Models",
+                Self::Graph => "Pareto",
+                Self::Comparator => "VS Comparator",
                 Self::Harnesses => eco.tab_harnesses_short,
                 Self::Runtimes => eco.tab_runtimes_short,
                 Self::Sources => "Sources",
@@ -123,10 +123,10 @@ pub fn render_top_header(
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing = egui::vec2(6.0, 0.0);
                 let views = [
+                    AppTab::Simulator,
                     AppTab::Table,
                     AppTab::Graph,
                     AppTab::Comparator,
-                    AppTab::Simulator,
                     AppTab::Harnesses,
                     AppTab::Runtimes,
                     AppTab::Sources,
@@ -165,7 +165,7 @@ pub fn render_top_header(
                             sw: 0.0,
                             se: 0.0,
                         })
-                        .min_size(egui::vec2(115.0, 32.0));
+                        .min_size(egui::vec2(88.0, 31.0));
 
                     if ui.add(tab_btn)
                         .on_hover_text(v.label(*language))

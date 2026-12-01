@@ -22,6 +22,14 @@ pub trait IBenchmarkRepository: Send + Sync {
 #[async_trait]
 pub trait IModelFetcher: Send + Sync {
     async fn fetch_and_unify(&self) -> Result<Vec<ModelBenchmark>, String>;
+
+    async fn fetch_and_unify_with_sources(
+        &self,
+    ) -> Result<(Vec<ModelBenchmark>, crate::domain::source_leaderboard::SourceLeaderboardsData), String> {
+        let models = self.fetch_and_unify().await?;
+        let boards = crate::domain::source_leaderboard::build_fallback_pillar_leaderboards(&models);
+        Ok((models, crate::domain::source_leaderboard::SourceLeaderboardsData { leaderboards: boards }))
+    }
 }
 
 /// Inversion of Control Port: User Settings and Table Preferences Persistence

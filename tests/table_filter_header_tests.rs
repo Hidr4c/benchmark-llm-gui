@@ -1,6 +1,7 @@
 use std::collections::BTreeMap;
 use benchmark_llm_gui::domain::hardware::HardwarePlatform;
 use benchmark_llm_gui::domain::harness::{HarnessCategory, HarnessProfile, HarnessRun, HarnessSnapshotData};
+use benchmark_llm_gui::domain::harness_theme::HarnessTheme;
 use benchmark_llm_gui::domain::model::{BenchmarkScores, ModelBenchmark, SourceSelection};
 use benchmark_llm_gui::domain::runtime::LocalRuntimeProfile;
 use benchmark_llm_gui::domain::simulator::{GpuTier, HardwareRigConfig, SimTargetMode};
@@ -31,6 +32,7 @@ fn dummy_harness(name: &str, cat: HarnessCategory, best: Option<f32>, runs: usiz
         repo_slug: format!("org/{}", name.to_lowercase()),
         org: "Org".into(),
         category: cat,
+        theme: HarnessTheme::DevCoding,
         url: "https://github.com/org/repo".into(),
         license: "MIT".into(),
         stars,
@@ -117,6 +119,7 @@ fn test_sort_simulated_entries_keeps_missing_values_last_in_both_directions() {
     let rig = HardwareRigConfig {
         mode: SimTargetMode::WorkstationPc,
         gpu: GpuTier::Rtx4090_24G,
+        vram_gb: 24.0,
         ram_gb: 64.0,
         nas_web_ram_gb: 0.0,
         platform: HardwarePlatform::Gpu24Gb,
@@ -187,6 +190,7 @@ fn test_simulator_ram_reduction_updates_stability_and_embedded_view() {
     let rig_64 = HardwareRigConfig {
         mode: SimTargetMode::WorkstationPc,
         gpu: GpuTier::Rtx5090_32G,
+        vram_gb: 32.0,
         ram_gb: 64.0,
         nas_web_ram_gb: 0.0,
         platform: HardwarePlatform::Gpu32Gb,
@@ -206,12 +210,15 @@ fn test_simulator_ram_reduction_updates_stability_and_embedded_view() {
         dummy_model("qwen/b", "Qwen-7B", 5.0, 61.0, Some(52.0)),
     ];
     let mut selected = None;
+    let empty_harns = HarnessSnapshotData::default();
+    let empty_rts = Vec::new();
+    let mut eco_sync = false;
     let mut raw = egui::RawInput::default();
     raw.screen_rect = Some(egui::Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(1400.0, 900.0)));
     let out = ctx.run(raw, |ctx| {
         egui::CentralPanel::default().show(ctx, |ui| {
             egui::ScrollArea::vertical().show(ui, |ui| {
-                render_simulator_view(ui, &mut rig, None, &models, &filters, &mut selected, Language::French);
+                render_simulator_view(ui, &mut rig, None, &models, &empty_harns, &empty_rts, &filters, &mut selected, false, &mut eco_sync, Language::French);
             });
         });
     });
@@ -237,6 +244,7 @@ fn test_headless_secondary_tables_render_with_header_filters_and_sorts() {
             cost_usd: None,
             date: "2026-11".into(),
             source_url: "https://opencode.ai".into(),
+            ..Default::default()
         }],
     };
     let runtimes = vec![
@@ -246,6 +254,7 @@ fn test_headless_secondary_tables_render_with_header_filters_and_sorts() {
     let rig = HardwareRigConfig {
         mode: SimTargetMode::WorkstationPc,
         gpu: GpuTier::Rtx4090_24G,
+        vram_gb: 24.0,
         ram_gb: 64.0,
         nas_web_ram_gb: 0.0,
         platform: HardwarePlatform::Gpu24Gb,
@@ -266,9 +275,9 @@ fn test_headless_secondary_tables_render_with_header_filters_and_sorts() {
         s_filters.insert(6usize, ColumnFilter::new(FilterOperator::LessEqual, if filter_pattern == "Open" { "12" } else { "0.1" }));
 
         ctx.memory_mut(|m| {
-            m.data.insert_temp(egui::Id::new("harn_cat_col_filters"), h_filters);
-            m.data.insert_temp(egui::Id::new("harn_cat_sort_col"), 6usize);
-            m.data.insert_temp(egui::Id::new("harn_cat_sort_asc"), false);
+            m.data.insert_temp(egui::Id::new("harn_cat_col_filters_v2"), h_filters);
+            m.data.insert_temp(egui::Id::new("harn_cat_sort_col_v2"), 7usize);
+            m.data.insert_temp(egui::Id::new("harn_cat_sort_asc_v2"), false);
             m.data.insert_temp(egui::Id::new("runtime_col_filters"), r_filters);
             m.data.insert_temp(egui::Id::new("runtime_sort_col_v2"), 3usize);
             m.data.insert_temp(egui::Id::new("sim_inline_col_filters"), s_filters);
@@ -285,7 +294,7 @@ fn test_headless_secondary_tables_render_with_header_filters_and_sorts() {
 
         let out = ctx.run(raw, |ctx| {
             egui::CentralPanel::default().show(ctx, |ui| {
-                render_harness_catalog_tab(ui, &snap, &mut cat_idx, &mut search, true);
+                render_harness_catalog_tab(ui, &snap, Some(HarnessTheme::DevCoding), &mut cat_idx, &mut search, true);
                 ui.separator();
                 render_runtimes_view(ui, &runtimes, false, &mut sync, Language::English);
                 ui.separator();
@@ -296,4 +305,170 @@ fn test_headless_secondary_tables_render_with_header_filters_and_sorts() {
         });
         assert!(!out.shapes.is_empty());
     }
+}
+
+#[test]
+fn test_header_filter_autocomplete_sorts_alphabetically_and_applies_click() {
+    use benchmark_llm_gui::presentation::components::filter_autocomplete::normalize_suggestions;
+    use benchmark_llm_gui::presentation::components::table_filter_header::render_column_filter_row;
+
+    // Alphabetical normalization deduplicates case-insensitively and removes '-' / empty values
+    let sorted = normalize_suggestions(vec![
+        "Zeta".into(), "".into(), "-".into(), "alpha".into(), "Beta".into(), "Alpha".into(),
+    ]);
+    assert_eq!(sorted, vec!["alpha", "Beta", "Zeta"]);
+
+    // Numeric normalization sorts naturally (#1, #2, #10) instead of lexicographically (#10 before #2)
+    let nums = normalize_suggestions(vec!["#10".into(), "#2".into(), "#1".into()]);
+    assert_eq!(nums, vec!["#1", "#2", "#10"]);
+
+    // Simulate clicking/focusing header TextEdit -> popup opens -> click "Qwen-14B" -> filter updates
+    let ctx = egui::Context::default();
+    let id = egui::Id::new("test_col_auto_hdr");
+    let mut cf = ColumnFilter::default();
+
+    let mut edit_rect = egui::Rect::NOTHING;
+    let mut raw1 = egui::RawInput::default();
+    raw1.screen_rect = Some(egui::Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(800.0, 600.0)));
+    let _ = ctx.run(raw1, |ctx| {
+        egui::CentralPanel::default().show(ctx, |ui| {
+            let r = ui.allocate_ui(egui::vec2(180.0, 22.0), |ui| {
+                render_column_filter_row(ui, id, &mut cf, FilterOperator::Contains, Language::French, &mut || {
+                    vec!["Zeta-32B".into(), "Qwen-14B".into(), "Alpha-7B".into()]
+                });
+            });
+            edit_rect = r.response.rect;
+        });
+    });
+
+    // Click center of the TextEdit inside the filter row (past the '~' operator menu button)
+    let click_txt = egui::pos2(edit_rect.center().x + 15.0, edit_rect.center().y);
+    let mut raw2 = egui::RawInput::default();
+    raw2.screen_rect = Some(egui::Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(800.0, 600.0)));
+    raw2.events = vec![
+        egui::Event::PointerMoved(click_txt),
+        egui::Event::PointerButton { pos: click_txt, button: egui::PointerButton::Primary, pressed: true, modifiers: egui::Modifiers::NONE },
+        egui::Event::PointerButton { pos: click_txt, button: egui::PointerButton::Primary, pressed: false, modifiers: egui::Modifiers::NONE },
+    ];
+    // Run one extra frame after click so egui focus + Area layout settle cleanly
+    let mut raw2b = egui::RawInput::default();
+    raw2b.screen_rect = Some(egui::Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(800.0, 600.0)));
+    let _ = ctx.run(raw2, |ctx| {
+        egui::CentralPanel::default().show(ctx, |ui| {
+            ui.allocate_ui(egui::vec2(180.0, 22.0), |ui| {
+                render_column_filter_row(ui, id, &mut cf, FilterOperator::Contains, Language::French, &mut || {
+                    vec!["Zeta-32B".into(), "Qwen-14B".into(), "Alpha-7B".into()]
+                });
+            });
+        });
+    });
+    let out2 = ctx.run(raw2b, |ctx| {
+        egui::CentralPanel::default().show(ctx, |ui| {
+            ui.allocate_ui(egui::vec2(180.0, 22.0), |ui| {
+                render_column_filter_row(ui, id, &mut cf, FilterOperator::Contains, Language::French, &mut || {
+                    vec!["Zeta-32B".into(), "Qwen-14B".into(), "Alpha-7B".into()]
+                });
+            });
+        });
+    });
+
+    // Locate "Qwen-14B" inside the rendered autocomplete popup and click it
+    let qwen_pos = out2.shapes.iter().find_map(|c| {
+        if let egui::epaint::Shape::Text(t) = &c.shape {
+            if t.galley.text() == "Qwen-14B" {
+                return Some(egui::pos2(t.pos.x + 20.0, t.pos.y + 6.0));
+            }
+        }
+        None
+    }).expect("Autocomplete popup must render matching 'Qwen-14B' entry");
+
+    let mut raw3 = egui::RawInput::default();
+    raw3.screen_rect = Some(egui::Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(800.0, 600.0)));
+    raw3.events = vec![
+        egui::Event::PointerMoved(qwen_pos),
+        egui::Event::PointerButton { pos: qwen_pos, button: egui::PointerButton::Primary, pressed: true, modifiers: egui::Modifiers::NONE },
+        egui::Event::PointerButton { pos: qwen_pos, button: egui::PointerButton::Primary, pressed: false, modifiers: egui::Modifiers::NONE },
+    ];
+    let _ = ctx.run(raw3, |ctx| {
+        egui::CentralPanel::default().show(ctx, |ui| {
+            ui.allocate_ui(egui::vec2(180.0, 22.0), |ui| {
+                render_column_filter_row(ui, id, &mut cf, FilterOperator::Contains, Language::French, &mut || {
+                    vec!["Zeta-32B".into(), "Qwen-14B".into(), "Alpha-7B".into()]
+                });
+            });
+        });
+    });
+
+    assert!(cf.active);
+    assert_eq!(cf.pattern, "Qwen-14B");
+}
+
+#[test]
+fn test_harnesses_view_model_dropdown_renders_alphabetically() {
+    use benchmark_llm_gui::presentation::components::harnesses_view::render_harnesses_view;
+
+    let snap = HarnessSnapshotData {
+        profiles: vec![dummy_harness("OpenCode", HarnessCategory::CliAgent, Some(68.4), 3, 42000)],
+        runs: vec![
+            HarnessRun {
+                harness_name: "Cline".into(), harness_org: "Cline".into(),
+                model_key: "zeta-model".into(), model_name: "Zeta Model".into(),
+                suite: "SWE-bench".into(), score_pct: 70.0, date: "2026".into(),
+                source_url: "https://example.com".into(), ..Default::default()
+            },
+            HarnessRun {
+                harness_name: "OpenCode".into(), harness_org: "OpenCode".into(),
+                model_key: "zeta-model".into(), model_name: "Zeta Model".into(),
+                suite: "SWE-bench".into(), score_pct: 68.0, date: "2026".into(),
+                source_url: "https://example.com".into(), ..Default::default()
+            },
+            HarnessRun {
+                harness_name: "OpenCode".into(), harness_org: "OpenCode".into(),
+                model_key: "alpha-model".into(), model_name: "Alpha Model".into(),
+                suite: "SWE-bench".into(), score_pct: 62.0, date: "2026".into(),
+                source_url: "https://example.com".into(), ..Default::default()
+            },
+        ],
+    };
+
+    // Click the Harnesses Model combo input (`harness_model_unified_input`) -> dropdown lists Alpha before Zeta
+    let ctx = egui::Context::default();
+    let mut sync = false;
+    let mut raw1 = egui::RawInput::default();
+    raw1.screen_rect = Some(egui::Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(1280.0, 800.0)));
+    let _ = ctx.run(raw1, |ctx| {
+        egui::CentralPanel::default().show(ctx, |ui| {
+            render_harnesses_view(ui, &snap, false, &mut sync, Language::French);
+        });
+    });
+
+    // Open the searchable combo popup directly via searchable_combo_open key and verify A..Z order
+    ctx.memory_mut(|m| m.data.insert_temp(egui::Id::new("harness_model_unified_open"), true));
+    ctx.memory_mut(|m| m.data.insert_temp(egui::Id::new("harness_model_unified_show_all"), true));
+    let mut raw2 = egui::RawInput::default();
+    raw2.screen_rect = Some(egui::Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(1280.0, 800.0)));
+    let _ = ctx.run(raw2, |ctx| {
+        egui::CentralPanel::default().show(ctx, |ui| {
+            render_harnesses_view(ui, &snap, false, &mut sync, Language::French);
+        });
+    });
+    let mut raw3 = egui::RawInput::default();
+    raw3.screen_rect = Some(egui::Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(1280.0, 800.0)));
+    let out3 = ctx.run(raw3, |ctx| {
+        egui::CentralPanel::default().show(ctx, |ui| {
+            render_harnesses_view(ui, &snap, false, &mut sync, Language::French);
+        });
+    });
+
+    let mut y_alpha: Option<f32> = None;
+    let mut y_zeta: Option<f32> = None;
+    for c in &out3.shapes {
+        if let egui::epaint::Shape::Text(t) = &c.shape {
+            let txt = t.galley.text();
+            if txt.starts_with("Alpha Model") { y_alpha = Some(t.pos.y); }
+            if txt.starts_with("Zeta Model") { y_zeta = Some(t.pos.y); }
+        }
+    }
+    assert!(y_alpha.is_some() && y_zeta.is_some(), "Model dropdown options must render");
+    assert!(y_alpha.unwrap() < y_zeta.unwrap(), "Models in Harnesses dropdown must be ordered alphabetically (Alpha < Zeta)");
 }

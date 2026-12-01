@@ -4,11 +4,13 @@ use eframe::egui;
 use crate::domain::hardware_detector::{DetectedHardware, IHardwareDetector};
 use crate::domain::model::ModelBenchmark;
 use crate::domain::simulator::HardwareRigConfig;
+use crate::domain::source_leaderboard::SourceLeaderboardsData;
 use crate::domain::traits::{IBenchmarkRepository, IModelFetcher, IPreferencesRepository, SnapshotMeta};
 use crate::infrastructure::hardware::system_detector::SystemHardwareDetector;
+use crate::infrastructure::repository::sqlite_ecosystem_repo::SqliteEcosystemRepository;
 use crate::infrastructure::updater::GitHubReleaseAdapter;
 use crate::presentation::components::comparator_view::{render_comparator_view, ComparatorState};
-use crate::presentation::components::detail_view::render_detail_panel;
+use crate::presentation::components::detail_modal::{consume_detail_modal_request, render_floating_detail_modal};
 use crate::presentation::components::filter_bar::{render_filter_bar, FilterState};
 use crate::presentation::components::graph_view::{render_graph_view, GraphViewState};
 use crate::presentation::components::harnesses_view::render_harnesses_view;
@@ -36,15 +38,17 @@ pub struct BenchmarkApp {
     all_models: Vec<ModelBenchmark>,
     filters: FilterState,
     selected_model_id: Option<String>,
+    detail_modal_open: bool,
     active_tab: AppTab,
     comp_state: ComparatorState,
     graph_state: GraphViewState,
     tour_state: TourState,
     ecosystem: EcosystemState,
+    source_leaderboards: SourceLeaderboardsData,
     is_syncing: bool,
     status_message: Option<(String, bool)>,
-    sync_sender: Sender<Result<Vec<ModelBenchmark>, String>>,
-    sync_receiver: Receiver<Result<Vec<ModelBenchmark>, String>>,
+    sync_sender: Sender<Result<(Vec<ModelBenchmark>, SourceLeaderboardsData), String>>,
+    sync_receiver: Receiver<Result<(Vec<ModelBenchmark>, SourceLeaderboardsData), String>>,
     pub zoom_factor: f32,
     pub language: Language,
     pub updater: UpdaterState,
@@ -63,6 +67,7 @@ impl BenchmarkApp {
         };
 
         let mut filters = FilterState::default();
+        filters.specialty = crate::presentation::filtering::SpecialtyFilter::Specific(crate::domain::specialty::DomainSpecialty::General);
         if let Ok(pref_repo) = crate::infrastructure::preferences::SqlitePreferencesRepository::open("benchmark.db") {
             if let Ok(Some(mut prefs)) = pref_repo.load_table_preferences() {
                 prefs.sanitize();
@@ -74,13 +79,16 @@ impl BenchmarkApp {
         let last_saved_prefs = Some(filters.table_prefs.clone());
         let detector = Arc::new(SystemHardwareDetector::new());
         let detected_hardware = detector.detect().ok();
+        let source_leaderboards = SqliteEcosystemRepository::open("benchmark.db")
+            .ok().and_then(|r| r.load_latest_source_leaderboards().ok()).unwrap_or_default();
 
         Self {
             repo, fetcher, detector, detected_hardware,
             sim_config: HardwareRigConfig::default(), snapshots, selected_snapshot_id: selected_id,
-            all_models: models, filters, selected_model_id: None, active_tab: AppTab::Table,
+            all_models: models, filters, selected_model_id: None, detail_modal_open: false, active_tab: AppTab::Simulator,
             comp_state: ComparatorState::default(), graph_state: GraphViewState::default(),
             tour_state: TourState::default(), ecosystem: EcosystemState::load_or_empty("benchmark.db"),
+            source_leaderboards,
             is_syncing: false, status_message: initial_msg,
             sync_sender: tx, sync_receiver: rx, zoom_factor: 1.0, language: Language::French,
             updater: UpdaterState::new(Arc::new(GitHubReleaseAdapter::new("Hidr4c", "benchmark-llm-gui"))),
@@ -97,7 +105,7 @@ impl BenchmarkApp {
         let tx = self.sync_sender.clone();
         let fetcher = self.fetcher.clone();
         tokio::spawn(async move {
-            let res = fetcher.fetch_and_unify().await;
+            let res = fetcher.fetch_and_unify_with_sources().await;
             let _ = tx.send(res);
             ctx.request_repaint();
         });
@@ -123,22 +131,19 @@ impl BenchmarkApp {
         }
     }
 
-    pub fn set_active_tab(&mut self, tab: AppTab) {
-        self.active_tab = tab;
-    }
-
-    pub fn set_comparator_slots(&mut self, slot0: Option<String>, slot1: Option<String>) {
-        self.comp_state.slots = [slot0, slot1];
-    }
-
-    pub fn all_models(&self) -> &[ModelBenchmark] {
-        &self.all_models
-    }
+    pub fn set_active_tab(&mut self, tab: AppTab) { self.active_tab = tab; }
+    pub fn set_comparator_slots(&mut self, s0: Option<String>, s1: Option<String>) { self.comp_state.slots = [s0, s1]; }
+    pub fn all_models(&self) -> &[ModelBenchmark] { &self.all_models }
 }
 
 impl eframe::App for BenchmarkApp {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         ctx.set_zoom_factor(self.zoom_factor);
+        let sim_init_key = egui::Id::new("sim_gui_default_goal_done");
+        ctx.memory_mut(|m| if !m.data.get_temp::<bool>(sim_init_key).unwrap_or(false) {
+            m.data.insert_temp(sim_init_key, true);
+            m.data.insert_temp(egui::Id::new("sim_active_goal_v1"), crate::domain::simulator_goal::SimGoal::GeneralLlm);
+        });
         self.updater.ensure_startup_check(ctx.clone());
         self.updater.poll();
         if let Some(eco_res) = self.ecosystem.poll() {
@@ -152,15 +157,20 @@ impl eframe::App for BenchmarkApp {
         if let Ok(result) = self.sync_receiver.try_recv() {
             self.is_syncing = false;
             match result {
-                Ok(new_models) => {
+                Ok((new_models, new_boards)) => {
                     let count = new_models.len();
+                    let board_cnt = new_boards.leaderboards.len();
                     let (sid, is_err, msg) = match self.repo.save_snapshot(&new_models, "Live Multi-Source Sync") {
-                        Ok(nid) => (Some(nid), false, format!("Success: {count} models synchronized with cross scores!")),
+                        Ok(nid) => (Some(nid), false, format!("Success: {count} models synced across {board_cnt} source leaderboards!")),
                         Err(e) => (self.selected_snapshot_id, true, format!("Synchronized with database notice: {e}")),
                     };
+                    if let Ok(eco_repo) = SqliteEcosystemRepository::open("benchmark.db") {
+                        let _ = eco_repo.save_source_leaderboards(&new_boards);
+                    }
                     self.snapshots = self.repo.list_snapshots().unwrap_or_default();
                     self.selected_snapshot_id = sid;
                     self.all_models = new_models;
+                    self.source_leaderboards = new_boards;
                     self.status_message = Some((msg, is_err));
                 }
                 Err(err) => {
@@ -193,6 +203,7 @@ impl eframe::App for BenchmarkApp {
         if trigger_launch_tour { self.tour_state.start(); }
         if self.tour_state.request_clear_selection {
             self.selected_model_id = None;
+            self.detail_modal_open = false;
             self.tour_state.request_clear_selection = false;
         }
         if let Some(snap_id) = trigger_switch_snapshot { self.switch_snapshot(snap_id); }
@@ -211,7 +222,8 @@ impl eframe::App for BenchmarkApp {
                 if let Some(vram) = hw.gpu_vram_gb { self.graph_state.vram_budget_gb = vram; }
                 self.comp_state.target_platform = hw.matched_platform;
                 self.comp_state.rig = crate::domain::simulator::HardwareRigConfig::from_platform(hw.matched_platform);
-                self.comp_state.rig.ram_gb = hw.total_ram_gb;
+                if let Some(vram) = hw.gpu_vram_gb { self.comp_state.rig.vram_gb = vram.clamp(0.0, 1024.0); }
+                self.comp_state.rig.ram_gb = hw.total_ram_gb.clamp(0.0, 2048.0);
                 let notice = if self.language == Language::French {
                     format!("Matériel détecté : {} (RAM: {:.0} Go, {})", hw.matched_platform.label(), hw.total_ram_gb, hw.cpu_name)
                 } else {
@@ -223,17 +235,9 @@ impl eframe::App for BenchmarkApp {
             self.tour_state.on_auto_detect_clicked();
         }
 
-        let selected_model = self.selected_model_id.as_ref().and_then(|id| {
-            self.all_models.iter().find(|m| &m.id == id).cloned()
-        });
-        if let Some(model) = selected_model {
-            let panel_resp = egui::TopBottomPanel::bottom("detail_panel").resizable(true).default_height(240.0).min_height(180.0).show(ctx, |ui| {
-                egui::ScrollArea::vertical().show(ui, |ui| {
-                    render_detail_panel(ui, &model, &mut self.selected_model_id, self.language);
-                });
-            });
-            ctx.memory_mut(|m| m.data.insert_temp(egui::Id::new("tour_result_detail_panel"), panel_resp.response.rect));
-        }
+        let selected_model = self.selected_model_id.as_ref().and_then(|id| self.all_models.iter().find(|m| &m.id == id).cloned());
+        if consume_detail_modal_request(ctx) && selected_model.is_some() { self.detail_modal_open = true; }
+        else if selected_model.is_none() { self.detail_modal_open = false; }
 
         egui::CentralPanel::default().show(ctx, |ui| {
             let t = self.language.t();
@@ -242,25 +246,23 @@ impl eframe::App for BenchmarkApp {
                 ui.vertical_centered(|ui| {
                     ui.add_space(60.0); ui.heading("LLM Benchmark Explorer"); ui.add_space(10.0);
                     ui.label(t.no_matching_models); ui.add_space(15.0);
-                    if ui.button(egui::RichText::new(t.sync_refresh.to_string()).size(15.0).strong()).clicked() {
-                        self.trigger_live_sync(ctx.clone());
-                    }
+                    if ui.button(egui::RichText::new(t.sync_refresh.to_string()).size(15.0).strong()).clicked() { self.trigger_live_sync(ctx.clone()); }
                 });
             } else {
                 match self.active_tab {
                     AppTab::Table => render_table(ui, &self.all_models, &filtered_indices, &mut self.filters, &mut self.selected_model_id, self.language),
                     AppTab::Graph => {
                         render_graph_view(ui, &mut self.graph_state, &self.all_models, &filtered_indices, &self.filters, &mut self.selected_model_id, self.language);
-                        if ctx.memory_mut(|m| m.data.remove_temp::<bool>(egui::Id::new("tour_evt_recenter_clicked"))).unwrap_or(false) {
-                            self.tour_state.on_recenter_clicked();
-                        }
+                        if ctx.memory_mut(|m| m.data.remove_temp::<bool>(egui::Id::new("tour_evt_recenter_clicked"))).unwrap_or(false) { self.tour_state.on_recenter_clicked(); }
                     }
                     AppTab::Comparator => {
                         render_comparator_view(ui, &mut self.comp_state, self.detected_hardware.as_ref(), &self.all_models, &self.filters, &mut self.active_tab, self.language);
                         self.tour_state.check_and_update_comp_progress(&self.comp_state.slots);
                     }
                     AppTab::Simulator => {
-                        egui::ScrollArea::vertical().show(ui, |ui| render_simulator_view(ui, &mut self.sim_config, self.detected_hardware.as_ref(), &self.all_models, &self.filters, &mut self.selected_model_id, self.language));
+                        let mut eco_sync_req = false;
+                        egui::ScrollArea::vertical().show(ui, |ui| render_simulator_view(ui, &mut self.sim_config, self.detected_hardware.as_ref(), &self.all_models, &self.ecosystem.harnesses, &self.ecosystem.runtimes, &self.filters, &mut self.selected_model_id, self.ecosystem.is_syncing, &mut eco_sync_req, self.language));
+                        if eco_sync_req { self.ecosystem.spawn_sync(ctx.clone()); }
                         self.tour_state.check_and_update_sim_progress(&self.sim_config);
                     }
                     AppTab::Harnesses => {
@@ -273,7 +275,7 @@ impl eframe::App for BenchmarkApp {
                         render_runtimes_view(ui, &self.ecosystem.runtimes, self.ecosystem.is_syncing, &mut sync_req, self.language);
                         if sync_req { self.ecosystem.spawn_sync(ctx.clone()); }
                     }
-                    AppTab::Sources => render_sources_view(ui, self.language),
+                    AppTab::Sources => render_sources_view(ui, &self.all_models, &self.source_leaderboards, &mut self.selected_model_id, self.language),
                     AppTab::Tutorial => render_tutorial_view(ui, &mut self.tour_state, &mut self.active_tab, &mut self.filters, self.language),
                 }
             }
@@ -281,11 +283,9 @@ impl eframe::App for BenchmarkApp {
 
         if self.last_saved_prefs.as_ref() != Some(&self.filters.table_prefs) {
             self.last_saved_prefs = Some(self.filters.table_prefs.clone());
-            if let Ok(pref_repo) = crate::infrastructure::preferences::SqlitePreferencesRepository::open("benchmark.db") {
-                let _ = pref_repo.save_table_preferences(&self.filters.table_prefs);
-            }
+            if let Ok(pref_repo) = crate::infrastructure::preferences::SqlitePreferencesRepository::open("benchmark.db") { let _ = pref_repo.save_table_preferences(&self.filters.table_prefs); }
         }
-
+        if let Some(model) = selected_model.as_ref() { render_floating_detail_modal(ctx, model, &mut self.detail_modal_open, self.language); }
         self.updater.render_modal(ctx, self.language);
         render_sync_error_modal(ctx, &mut self.sync_error_dialog, self.language);
         render_contact_modal(ctx, &mut self.contact_dialog_open, self.language);

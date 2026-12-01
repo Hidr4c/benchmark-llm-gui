@@ -107,30 +107,42 @@ impl ScoringEngine {
         }
     }
 
-    /// Evaluates benchmark coverage and reliability without imposing artificial parameter ceilings.
-    /// Practical verified benchmarks (SWE-Bench, BFCL, RealWorld) receive 100% full merit (1.0).
-    /// Unverified isolated academic QCMs receive a confidence penalty to account for data contamination.
+    /// Evaluates benchmark coverage and reliability across pillars.
+    /// Single-axis dedicated media benchmarks (VideoGen, ImageGen, Music, TTS/ASR) keep 1.0 coverage.
+    /// Generalist Text/VLM LLMs tested on only ONE isolated narrow track are attenuated (0.86) in Global Score.
     pub fn compute_source_coverage_factor(
         scores: &BenchmarkScores,
         is_cloud: bool,
+        axis_count: usize,
     ) -> (f32, ScoreConfidence) {
-        if is_cloud {
-            return (1.0, ScoreConfidence::High);
-        }
-
         let has_code = scores.coding.is_some();
         let has_agent = scores.agentic.is_some();
         let has_real_world = scores.real_world.is_some();
         let has_media_bench = scores.image_bench.is_some() || scores.video_bench.is_some() || scores.audio_bench.is_some();
-        let has_academic = scores.mmlu_pro.is_some() || scores.open_llm.is_some() || scores.average.is_some();
+        let has_verified_academic = scores.mmlu_pro.is_some() || scores.open_llm.is_some();
+        let is_pure_media = !has_code && !has_agent && !has_real_world && !has_verified_academic && has_media_bench;
 
         let practical_sources = (has_code as usize) + (has_agent as usize) + (has_real_world as usize) + (has_media_bench as usize);
+
+        if !is_pure_media && axis_count == 1 && (practical_sources == 1 && !has_verified_academic) {
+            return (0.86, ScoreConfidence::Low);
+        }
+
+        if is_cloud {
+            if practical_sources >= 2 || (practical_sources == 1 && has_verified_academic) {
+                return (1.0, ScoreConfidence::High);
+            } else if practical_sources == 1 || has_verified_academic {
+                return (1.0, ScoreConfidence::Medium);
+            } else {
+                return (0.90, ScoreConfidence::Low);
+            }
+        }
 
         if practical_sources >= 2 {
             (1.0, ScoreConfidence::High)
         } else if practical_sources == 1 {
             (1.0, ScoreConfidence::Medium)
-        } else if has_academic {
+        } else if has_verified_academic || scores.average.is_some() {
             (0.88, ScoreConfidence::Low)
         } else {
             (0.80, ScoreConfidence::Low)
@@ -166,11 +178,6 @@ impl ScoringEngine {
             if let Some(aud) = scores.audio_bench {
                 items.push((aud, Self::WEIGHT_MEDIA, "AudioBench"));
             }
-            if items.is_empty() {
-                if let Some(avg) = scores.average {
-                    items.push((avg, Self::WEIGHT_GENERAL, "Adoption"));
-                }
-            }
         }
         if sel.agentic {
             if let Some(a) = scores.agentic {
@@ -180,6 +187,12 @@ impl ScoringEngine {
         if sel.real_world {
             if let Some(rw) = scores.real_world {
                 items.push((rw, Self::WEIGHT_REAL_WORLD, "RealWorld"));
+            }
+        }
+        // Only fall back to heuristic/domain `average` prior when NO benchmark pillar exists at all
+        if items.is_empty() && sel.open_llm {
+            if let Some(avg) = scores.average {
+                items.push((avg, Self::WEIGHT_GENERAL, "Adoption"));
             }
         }
 
@@ -192,7 +205,7 @@ impl ScoringEngine {
         let max_val = raw_values.iter().cloned().fold(f32::NEG_INFINITY, f32::max);
         let variance = (max_val - min_val).max(0.0);
 
-        let (coverage_factor, coverage_confidence) = Self::compute_source_coverage_factor(scores, is_cloud);
+        let (coverage_factor, coverage_confidence) = Self::compute_source_coverage_factor(scores, is_cloud, items.len());
         let weighted_median = Self::weighted_median(&items);
         if !weighted_median.is_finite() {
             return None;

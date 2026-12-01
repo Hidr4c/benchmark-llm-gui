@@ -25,16 +25,15 @@ pub fn render_simulator_optimizer_panel(
 
     let opt_id_key = egui::Id::new("sim_optimizer_model_id");
     let copied_key = egui::Id::new("sim_optimizer_copied_tag");
+    let compatible = rank_compatible_models(all_models, config, sim, sources, SimTableSort::Score, true);
+    if compatible.is_empty() {
+        return;
+    }
     let mut target_id = selected_model_id.clone()
-        .filter(|id| local_models.iter().any(|m| &m.id == id))
+        .filter(|id| compatible.iter().any(|c| &c.id == id))
         .or_else(|| ui.ctx().memory_mut(|m| m.data.get_temp::<String>(opt_id_key)))
-        .filter(|id| local_models.iter().any(|m| &m.id == id))
-        .unwrap_or_else(|| {
-            rank_compatible_models(all_models, config, sim, sources, SimTableSort::Score, true)
-                .first()
-                .map(|e| e.id.clone())
-                .unwrap_or_else(|| local_models[0].id.clone())
-        });
+        .filter(|id| compatible.iter().any(|c| &c.id == id))
+        .unwrap_or_else(|| compatible[0].id.clone());
 
     let Some(model) = local_models.iter().find(|m| m.id == target_id).copied() else {
         return;
@@ -42,15 +41,18 @@ pub fn render_simulator_optimizer_panel(
     let plan = compute_optimal_runtime_plan(model, config, sim);
     let copied_tag = ui.ctx().memory_mut(|m| m.data.get_temp::<String>(copied_key)).unwrap_or_default();
 
-    ui.add_space(10.0);
+    ui.add_space(6.0);
     egui::Frame::group(ui.style())
         .fill(ThemeTokens::BG_CARD)
         .stroke(egui::Stroke::new(1.0, ThemeTokens::CYAN_EDGE))
-        .inner_margin(12.0)
+        .inner_margin(9.0)
         .show(ui, |ui| {
             ui.horizontal_wrapped(|ui| {
                 ui.label(egui::RichText::new(eco.sim_opt_title).strong().size(14.0).color(ThemeTokens::CYAN_EDGE));
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if ui.small_button(egui::RichText::new(eco.sim_btn_open_detail).color(ThemeTokens::CYAN_EDGE)).clicked() {
+                        crate::presentation::components::detail_modal::request_open_detail_modal(ui.ctx());
+                    }
                     let mut choices = rank_compatible_models(all_models, config, sim, sources, SimTableSort::Score, true);
                     choices.truncate(40);
                     egui::ComboBox::from_id_salt("sim_opt_model_combo")

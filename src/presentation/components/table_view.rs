@@ -20,9 +20,23 @@ pub fn render_table(
     selected_model_id: &mut Option<String>,
     lang: Language,
 ) {
+    let eco = lang.eco();
     let t = lang.t();
     let items = build_display_items(all_models, filtered_indices, filters);
     let text_height = egui::TextStyle::Body.resolve(ui.style()).size;
+
+    ui.horizontal_wrapped(|ui| {
+        ui.label(egui::RichText::new(eco.sim_click_hint).size(11.0).color(ThemeTokens::TEXT_MUTED));
+        if let Some(sel_id) = selected_model_id.as_deref() {
+            if let Some(m) = all_models.iter().find(|m| m.id == sel_id) {
+                ui.separator();
+                ui.label(egui::RichText::new(&m.name).strong().size(11.5).color(ThemeTokens::GOLD_5090));
+                if ui.small_button(egui::RichText::new(eco.sim_btn_open_detail).color(ThemeTokens::CYAN_EDGE)).clicked() {
+                    crate::presentation::components::detail_modal::request_open_detail_modal(ui.ctx());
+                }
+            }
+        }
+    });
 
     let mut visible_cols: Vec<TableColumnId> = filters.table_prefs.column_order.iter()
         .copied()
@@ -58,10 +72,17 @@ pub fn render_table(
             }
 
             table.header(50.0, |mut header| {
+                let is_fr = lang == Language::French;
                 for &col in &visible_cols {
                     header.col(|ui| {
                         let (label, sf, def_order) = column_header_info(col, lang);
-                        let resp = render_header_cell(ui, col, label, sf, def_order, filters, lang);
+                        let resp = render_header_cell(ui, col, label, sf, def_order, filters, lang, &mut || {
+                            if col == TableColumnId::Rank {
+                                (1..=items.len().min(200)).map(|r| format!("#{r}")).collect()
+                            } else {
+                                all_models.iter().map(|m| col.extract_suggestion_value(m, is_fr)).collect()
+                            }
+                        });
                         if col == TableColumnId::Score || col == TableColumnId::Confidence {
                             resp.on_hover_text(lang.confidence().col_tooltip);
                         }

@@ -60,7 +60,7 @@ impl ComfyUiAdapter {
                 "video" => ModelModality::VideoGen,
                 "audio" => ModelModality::AudioSpeech,
                 "image" => ModelModality::ImageGen,
-                "llm" => ModelModality::Text,
+                // Skip ComfyUI LLM text API node duplicates (covered natively by HF/OpenRouter)
                 _ => continue,
             };
 
@@ -87,6 +87,8 @@ impl ComfyUiAdapter {
                     let detected_mod = ModelModality::detect(&key, clean, None, &tpl.tags);
                     let final_mod = if detected_mod == ModelModality::Text && base_mod != ModelModality::Text {
                         base_mod
+                    } else if base_mod == ModelModality::AudioSpeech && detected_mod == ModelModality::MusicGen {
+                        ModelModality::MusicGen
                     } else {
                         detected_mod
                     };

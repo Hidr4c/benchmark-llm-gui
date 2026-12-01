@@ -117,9 +117,9 @@ pub fn render_raw_benchmark_table(
                         if is_first_row {
                             ui.ctx().memory_mut(|m| m.data.insert_temp(egui::Id::new("tour_target_model_name"), name_resp.rect));
                         }
-                        if name_resp.clicked() {
-                            *selected_model_id = Some(model.id.clone());
-                        }
+                        crate::presentation::components::detail_modal::handle_model_click(
+                            ui.ctx(), &model.id, name_resp.interact_pointer_pos(), name_resp.clicked(), name_resp.double_clicked(), selected_model_id,
+                        );
 
                         let mod_rgb = model.modality.badge_color_rgb();
                         ui.label(egui::RichText::new(model.modality.tag_short()).size(9.0).color(egui::Color32::from_rgb(mod_rgb.0, mod_rgb.1, mod_rgb.2)))

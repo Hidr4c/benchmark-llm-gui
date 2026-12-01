@@ -1,4 +1,5 @@
 use crate::domain::harness::{normalize_base_model_key, HarnessRun};
+use crate::domain::harness_theme::classify_run_theme;
 
 const CLINE_TB_CSV_URL: &str = "https://raw.githubusercontent.com/cline/benchmark-results/main/terminal-bench/2026-06-open-weights/summary.csv";
 const KILOBENCH_URL: &str = "https://kilo.ai/kilobench";
@@ -24,16 +25,19 @@ pub async fn fetch_cline_opencode_runs(client: &reqwest::Client) -> Vec<HarnessR
         let model = cols[1].trim();
         let Ok(rate) = cols[6].trim().parse::<f32>() else { continue; };
         let (harness_name, harness_org) = normalize_csv_agent_group(group);
+        let suite = format!("Terminal-Bench ({group})");
+        let theme = classify_run_theme(&suite, &harness_name);
         out.push(HarnessRun {
             harness_name,
             harness_org,
             model_key: normalize_base_model_key(model),
             model_name: model.to_string(),
-            suite: format!("Terminal-Bench ({group})"),
+            suite,
             score_pct: (rate * 1000.0).round() / 10.0,
             cost_usd: None,
             date: "2026-06".to_string(),
             source_url: "https://github.com/cline/benchmark-results".to_string(),
+            theme,
         });
     }
     out
@@ -66,16 +70,19 @@ pub async fn fetch_kilobench_runs(client: &reqwest::Client) -> Vec<HarnessRun> {
         if clean_model.is_empty() { continue; }
         let key = normalize_base_model_key(&clean_model);
         if out.iter().any(|r: &HarnessRun| r.model_key == key) { continue; }
+        let suite = "KiloBench (Terminal-Bench)".to_string();
+        let theme = classify_run_theme(&suite, "Kilo Code");
         out.push(HarnessRun {
             harness_name: "Kilo Code".to_string(),
             harness_org: "Kilo".to_string(),
             model_key: key,
             model_name: clean_model,
-            suite: "KiloBench (Terminal-Bench)".to_string(),
+            suite,
             score_pct: score,
             cost_usd: cost,
             date: "2026".to_string(),
             source_url: KILOBENCH_URL.to_string(),
+            theme,
         });
     }
     out

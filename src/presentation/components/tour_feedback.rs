@@ -119,7 +119,7 @@ pub fn render_transition_feedback(
                                 let intel_score = model.intelligence().unwrap_or(0.0);
                                 let eff = model.efficiency_ratio();
                                 ui.label(egui::RichText::new(format!("Score : {intel_score:.1} pts | Efficacité : {eff:.1} pts/Go")).color(ThemeTokens::TEXT_PRIMARY).size(11.5));
-                                ui.label(egui::RichText::new("Panneau inférieur déployé avec métriques détaillées et calcul de coût.").color(ThemeTokens::SUCCESS).size(11.5));
+                                ui.label(egui::RichText::new("Fiche flottante déplaçable ouverte avec métriques détaillées et coût énergétique.").color(ThemeTokens::SUCCESS).size(11.5));
                             }
                         }
                     }
@@ -150,8 +150,8 @@ pub fn get_callout_label(step: usize, is_result: bool, lang: Language) -> &'stat
             (3, true) => "[OK] Colonnes et filtres avancés configurés !",
             (4, false) => "[Action] Cliquez sur [+] pour regrouper",
             (4, true) => "[OK] Variantes repliées par famille !",
-            (5, false) => "[Action] Cliquez sur le nom d'un modèle",
-            (5, true) => "[OK] Fiche technique détaillée ouverte !",
+            (5, false) => "[Action] Cliquez / double-cliquez un modèle",
+            (5, true) => "[OK] Fiche technique flottante ouverte !",
             (6, false) => "[Action] Cliquez sur [ Recentrer ]",
             (6, true) => "[OK] Courbe de Pareto des champions !",
             (7, false) => "[Action] Observez le duel Face-à-Face",
@@ -171,8 +171,8 @@ pub fn get_callout_label(step: usize, is_result: bool, lang: Language) -> &'stat
             (3, true) => "[OK] Advanced columns and filters configured!",
             (4, false) => "[Action] Click [+] icon to group variants",
             (4, true) => "[OK] Collapsed variants by family!",
-            (5, false) => "[Action] Click on any model name",
-            (5, true) => "[OK] Detail panel opened below!",
+            (5, false) => "[Action] Click / double-click any model",
+            (5, true) => "[OK] Floating detail modal opened!",
             (6, false) => "[Action] Click [ Recenter ]",
             (6, true) => "[OK] Pareto efficiency curve framed!",
             (7, false) => "[Action] Observe the Face-to-Face duel",

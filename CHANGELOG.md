@@ -2,6 +2,21 @@
 
 All notable changes to **LLM Benchmark Explorer** are documented in this file.
 
+## [1.3.0] - 2026-12-01
+
+### Added
+- **17 Unified AI Domains & Arena-Style Domain Chip Bar**: Replaced ambiguous overlapping type/domain filters with 17 clear domains separating Reasoning/LLM, Coding & Agents, Vision Understanding, Image Generation, Image Editing, Video Generation, 3D & World Models, Web Search & RAG, Audio splits (Speech & Voice, Music Generation, Songs & Vocals), and Specialized Science domains (Medical & Health, Chemistry & Materials, Physics & Math, Robotics & Embodied, Biology & Genomics), accessible via a single-click chip bar with hover tooltips (`domain_chip_bar.rs`).
+- **Official Arena.ai Parquet CDN Ingestion (`lmarena_parquet.rs`)**: Ingests official Arena.ai static Parquet CDN snapshots (`huggingface.co/spaces/lmarena-ai/lmarena-leaderboard`) with bounded concurrency (batches of 4 with 50 ms pacing) feeding 31 Arena leaderboards alongside new dynamic adapters for Science (`science_bench_adapter.rs`), Music/Bio (`music_bio_adapter.rs`), Code Eval (`code_eval_adapter.rs`), Hugging Face leaderboards (`hf_leaderboards_adapter.rs`), and AIIQ (`aiiq_adapter.rs`).
+- **Interactive Per-Source Leaderboard Explorer (`sources_leaderboard_panel.rs`)**: Browse and filter raw per-source leaderboards (98+ live source leaderboards) directly inside the Sources view.
+- **Continuous Hardware Simulator Sliders & Eco Tables (`simulator_config_bar.rs`, `simulator_eco_tables.rs`, `simulator_runtime_table.rs`)**: Continuous VRAM/RAM sliders, strict hardware compatibility filtering, domain-aligned simulator goals, and integrated compatible runtime/ecosystem tables.
+- **Column Header Autocomplete & Floating Detail Modal (`filter_autocomplete.rs`, `detail_modal.rs`)**: Live value autocomplete inside column filters and movable floating model detail popups.
+- **8-Tab Interactive Feature Guide (`tutorial_features_guide.rs`)**: Responsive feature walkthrough covering every view, filter, and hardware workflow.
+- **Multimodal Harnesses & Comparator Cross-Domain Guards (`harness_theme_bar.rs`, `comparator_view.rs`)**: Multi-theme harness browsing and cross-modality mismatch warnings in VS Comparator.
+
+### Changed & Fixed
+- **Cross-Domain Isolation & Variant Matching Guards**: Prevented cross-family contamination across Text LLM, Vision, Image/Video Generation, Audio, and Science benchmarks, tightened variant matching, and refined legacy SQLite snapshot migration.
+- **Expanded Automated Verification**: Grew test coverage to 120 automated unit, BDD, integration, and headless AccessKit/egui UI tests covering domain taxonomy, Parquet batching, variant guards, sliders, and source leaderboards.
+
 ## [1.2.2] - 2026-11-18
 
 ### Added & Improved

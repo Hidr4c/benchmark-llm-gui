@@ -101,9 +101,9 @@ pub fn render_simple_table(
                                     is_selected,
                                     egui::RichText::new(display_name).strong().color(ThemeTokens::TEXT_PRIMARY),
                                 );
-                                if resp.clicked() {
-                                    *selected_model_id = Some(model.id.clone());
-                                }
+                                crate::presentation::components::detail_modal::handle_model_click(
+                                    ui.ctx(), &model.id, resp.interact_pointer_pos(), resp.clicked(), resp.double_clicked(), selected_model_id,
+                                );
                                 let mod_rgb = model.modality.badge_color_rgb();
                                 ui.label(egui::RichText::new(model.modality.tag_short()).size(9.0).color(egui::Color32::from_rgb(mod_rgb.0, mod_rgb.1, mod_rgb.2)))
                                     .on_hover_text(model.modality.label());

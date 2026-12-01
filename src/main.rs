@@ -46,8 +46,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             let _ = AttachConsole(ATTACH_PARENT_PROCESS);
         }
         println!("Running in CLI / Synchronization mode...");
-        let models = rt.block_on(fetcher.fetch_and_unify())?;
-        println!("Live data retrieved: {} models found!", models.len());
+        let (models, source_boards) = rt.block_on(fetcher.fetch_and_unify_with_sources())?;
+        println!(
+            "Live data retrieved: {} models found across {} individual source leaderboards!",
+            models.len(),
+            source_boards.leaderboards.len()
+        );
 
         let mut repo = repo_box;
         let snap_id = repo.save_snapshot(&models, "CLI Synchronization")?;
@@ -109,6 +113,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
         let eco_fetcher = LiveEcosystemFetcher::default();
         if let Ok(mut eco_repo) = SqliteEcosystemRepository::open(DEFAULT_DB_PATH) {
+            if let Ok(()) = eco_repo.save_source_leaderboards(&source_boards) {
+                println!("Per-source leaderboards saved: {} boards", source_boards.leaderboards.len());
+            }
             if let Ok(h) = rt.block_on(eco_fetcher.fetch_harnesses()) {
                 println!("\nHarnesses synced: {} profiles, {} runs", h.profiles.len(), h.runs.len());
                 let _ = eco_repo.save_harness_snapshot(&h);

@@ -129,14 +129,7 @@ impl TableColumnId {
             TableColumnId::Rank => rank_str.to_string(),
             TableColumnId::Model => model.name.clone(),
             TableColumnId::Modality => {
-                let mut text = format!("{} {}", model.modality.tag_short(), model.modality.label());
-                if model.specialty != crate::domain::specialty::DomainSpecialty::General {
-                    text.push(' ');
-                    text.push_str(model.specialty.badge_text());
-                    text.push(' ');
-                    text.push_str(model.specialty.label_fr());
-                }
-                text
+                format!("{} {} {} {}", model.specialty.badge_text(), model.specialty.label_fr(), model.modality.tag_short(), model.modality.label())
             }
             TableColumnId::Year => model.release_year.map(|y| y.to_string()).unwrap_or_else(|| "-".into()),
             TableColumnId::TargetHardware => target_hardware_text(model).to_string(),
@@ -171,6 +164,22 @@ impl TableColumnId {
                 .filter(|&p| p > 0.0)
                 .map(|p| format!("${p:.3}"))
                 .unwrap_or_else(|| if model.is_cloud { "N/A (API)".into() } else { "Local (0.00€)".into() }),
+        }
+    }
+
+    /// Extracts a clean displayable autocomplete suggestion matching `extract_value`.
+    pub fn extract_suggestion_value(&self, model: &ModelBenchmark, is_fr: bool) -> String {
+        match self {
+            TableColumnId::Modality => {
+                let lbl = if is_fr { model.specialty.label_fr() } else { model.specialty.label_en() };
+                format!("[{}] {lbl}", model.specialty.badge_text())
+            }
+            TableColumnId::Confidence => match model.score_breakdown(&crate::domain::model::SourceSelection::default()).map(|b| b.confidence) {
+                Some(crate::domain::scoring::ScoreConfidence::High) => if is_fr { "[OK] Haute".into() } else { "[OK] High".into() },
+                Some(crate::domain::scoring::ScoreConfidence::Medium) => if is_fr { "[~] Moyenne".into() } else { "[~] Medium".into() },
+                Some(crate::domain::scoring::ScoreConfidence::Low) | None => if is_fr { "[!] Faible".into() } else { "[!] Low".into() },
+            },
+            _ => self.extract_value(model, ""),
         }
     }
 }

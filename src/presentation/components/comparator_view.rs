@@ -2,15 +2,16 @@ use eframe::egui;
 use crate::domain::comparator::HardwareComparator;
 use crate::domain::hardware::HardwarePlatform;
 use crate::domain::hardware_detector::DetectedHardware;
+use crate::domain::modality::ModelModality;
 use crate::domain::model::ModelBenchmark;
 use crate::domain::simulator::HardwareRigConfig;
 use crate::presentation::components::comparator_bars::render_thematic_dual_bars;
 use crate::presentation::components::comparator_modes::{apply_detected_to_rig, apply_preset_fast_vs_deep};
 use crate::presentation::components::comparator_verdict::render_machine_fitness_box;
-use crate::presentation::components::model_search_picker::render_slot_model_card;
+use crate::presentation::components::model_search_picker::{comp_browse_id, render_slot_model_card};
 use crate::presentation::components::top_bar::AppTab;
 use crate::presentation::filtering::FilterState;
-use crate::presentation::i18n::Language;
+use crate::presentation::i18n::{localized_modality_name, Language};
 use crate::presentation::theme::ThemeTokens;
 
 #[derive(Debug, Clone)]
@@ -20,6 +21,8 @@ pub struct ComparatorState {
     pub slots: [Option<String>; 2],
     pub search_query_1: String,
     pub search_query_2: String,
+    pub type_filter_1: Option<ModelModality>,
+    pub type_filter_2: Option<ModelModality>,
 }
 
 impl Default for ComparatorState {
@@ -30,6 +33,8 @@ impl Default for ComparatorState {
             slots: [None, None],
             search_query_1: String::new(),
             search_query_2: String::new(),
+            type_filter_1: None,
+            type_filter_2: None,
         }
     }
 }
@@ -65,40 +70,79 @@ pub fn render_comparator_view(
     let p1 = m1_obj.zip(m1_metrics.as_ref());
     let p2 = m2_obj.zip(m2_metrics.as_ref());
 
+    let m1_mod = m1_obj.map(|m| m.modality);
+    let m2_mod = m2_obj.map(|m| m.modality);
+    let cg = lang.comp_guide();
+
     let scroll_resp = egui::ScrollArea::vertical()
         .auto_shrink([false, false])
         .show(ui, |ui| {
             // 3. Side-by-Side Model Pickers & Unified Specs Cards (Model #1 and Model #2)
             ui.columns(2, |cols| {
-                cols[0].vertical(|ui| {
-                    render_slot_model_card(
-                        ui,
-                        1,
-                        &mut state.slots[0],
-                        &mut state.search_query_1,
-                        all_models,
-                        m1_metrics.as_ref(),
-                        &state.rig,
-                        ThemeTokens::CYAN_EDGE,
-                        lang,
-                    );
+                cols[0].push_id("comp_slot_1", |ui| {
+                    ui.vertical(|ui| {
+                        render_slot_model_card(
+                            ui,
+                            1,
+                            &mut state.slots[0],
+                            &mut state.search_query_1,
+                            &mut state.type_filter_1,
+                            m2_mod,
+                            all_models,
+                            m1_metrics.as_ref(),
+                            &state.rig,
+                            ThemeTokens::CYAN_EDGE,
+                            lang,
+                        );
+                    });
                 });
-                cols[1].vertical(|ui| {
-                    render_slot_model_card(
-                        ui,
-                        2,
-                        &mut state.slots[1],
-                        &mut state.search_query_2,
-                        all_models,
-                        m2_metrics.as_ref(),
-                        &state.rig,
-                        ThemeTokens::GOLD_5090,
-                        lang,
-                    );
+                cols[1].push_id("comp_slot_2", |ui| {
+                    ui.vertical(|ui| {
+                        render_slot_model_card(
+                            ui,
+                            2,
+                            &mut state.slots[1],
+                            &mut state.search_query_2,
+                            &mut state.type_filter_2,
+                            m1_mod,
+                            all_models,
+                            m2_metrics.as_ref(),
+                            &state.rig,
+                            ThemeTokens::GOLD_5090,
+                            lang,
+                        );
+                    });
                 });
             });
 
             ui.add_space(6.0);
+
+            // 3b. Cross-Modality Guard Warning Banner (whenever comparing e.g. LLM vs Audio/Video)
+            if let (Some(m1), Some(m2)) = (m1_obj, m2_obj) {
+                if !HardwareComparator::are_modalities_comparable(m1.modality, m2.modality) {
+                    egui::Frame::group(ui.style())
+                        .fill(ThemeTokens::WARNING_BG)
+                        .stroke(egui::Stroke::new(1.5, ThemeTokens::WARNING))
+                        .inner_margin(egui::Margin::symmetric(12.0, 8.0))
+                        .show(ui, |ui| {
+                            ui.set_width(ui.available_width());
+                            ui.horizontal_wrapped(|ui| {
+                                ui.label(egui::RichText::new(cg.mismatch_title).strong().color(ThemeTokens::WARNING).size(12.5));
+                                ui.label(egui::RichText::new(format!("[{}] {}", m1.modality.tag_short(), localized_modality_name(m1.modality, lang))).strong().color(ThemeTokens::modality_color(m1.modality)).size(11.5));
+                                ui.label(egui::RichText::new("vs").color(ThemeTokens::TEXT_MUTED).size(11.5));
+                                ui.label(egui::RichText::new(format!("[{}] {}", m2.modality.tag_short(), localized_modality_name(m2.modality, lang))).strong().color(ThemeTokens::modality_color(m2.modality)).size(11.5));
+                                let fix_lbl = format!("{} [{}]", cg.mismatch_fix_btn, m1.modality.tag_short());
+                                if ui.button(egui::RichText::new(fix_lbl).strong().color(ThemeTokens::CYAN_EDGE).size(11.0)).clicked() {
+                                    state.type_filter_2 = Some(m1.modality);
+                                    ui.ctx().memory_mut(|m| m.data.insert_temp(comp_browse_id(2), true));
+                                }
+                            });
+                            ui.add_space(3.0);
+                            ui.add(egui::Label::new(egui::RichText::new(cg.mismatch_desc).color(ThemeTokens::TEXT_PRIMARY).size(11.0)).wrap());
+                        });
+                    ui.add_space(6.0);
+                }
+            }
 
             // 4. Machine Fitness Recommendation Box (Directly under model cards!)
             if let (Some(met1), Some(met2)) = (&m1_metrics, &m2_metrics) {
@@ -140,7 +184,7 @@ fn render_header_and_hardware(
     lang: Language,
 ) {
     let t = lang.t();
-    let header_resp = ui.horizontal(|ui| {
+    let header_resp = ui.horizontal_wrapped(|ui| {
         let top_back = egui::Button::new(
             egui::RichText::new(if lang == Language::French { "<- Retour" } else { "<- Back" }).strong().color(ThemeTokens::CYAN_EDGE).size(12.0)
         )

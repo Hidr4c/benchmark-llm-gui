@@ -46,7 +46,7 @@ fn test_domain_specialty_detection() {
     );
     assert_eq!(spec_dessa, DomainSpecialty::VoiceSpeech);
 
-    // 5. Multi-Agent Swarm
+    // 5. Unified Coding & Multi-Agent Swarm
     let spec_swarm = DomainSpecialty::detect(
         "agentic/swarm-2000-bioresearch",
         "CRISPR Multi-Agent Swarm (2000 Agents)",
@@ -54,7 +54,7 @@ fn test_domain_specialty_detection() {
         &["multi-agent".into(), "swarm".into()],
         "Autonomous multi-agent discovery team",
     );
-    assert_eq!(spec_swarm, DomainSpecialty::MultiAgent);
+    assert_eq!(spec_swarm, DomainSpecialty::SoftwareDev);
 
     // 6. Coder
     let spec_coder = DomainSpecialty::detect(
@@ -160,12 +160,28 @@ fn test_badge_colors_and_labels_integrity() {
         assert!(!spec.badge_text().contains("S2S"));
         assert!(!spec.badge_text().contains('/'));
     }
-    assert_eq!(DomainSpecialty::VisionCreative.badge_text(), "Vision");
-    assert_eq!(DomainSpecialty::VoiceSpeech.badge_text(), "Voix");
+    assert_eq!(DomainSpecialty::VisionVlm.badge_text(), "Vision");
+    assert_eq!(DomainSpecialty::VisionCreative.badge_text(), "Image");
+    assert_eq!(DomainSpecialty::VideoGeneration.badge_text(), "Vidéo");
+    assert_eq!(DomainSpecialty::VoiceSpeech.badge_text(), "Parole");
+    assert_eq!(DomainSpecialty::SpeechAsr.badge_text(), "Écoute");
+    assert_eq!(DomainSpecialty::SongVocals.badge_text(), "Chant");
+    assert_eq!(DomainSpecialty::MusicCreation.badge_text(), "Musique");
+    assert_eq!(DomainSpecialty::WebSearch.badge_text(), "Recherche");
     assert_eq!(DomainSpecialty::GenomicsBio.badge_text(), "ADN");
     assert_eq!(DomainSpecialty::WorldModel3D.badge_text(), "3D");
     assert_eq!(DomainSpecialty::SoftwareDev.badge_text(), "Code");
-    assert_eq!(DomainSpecialty::MultiAgent.badge_text(), "Agents");
+
+    let spec_video = DomainSpecialty::detect_with_context(
+        "wan-ai/wan2.2-t2v",
+        "Wan 2.2 T2V",
+        Some("text-to-video"),
+        &[],
+        "Open text-to-video generation model",
+        None,
+        benchmark_llm_gui::domain::modality::ModelModality::VideoGen,
+    );
+    assert_eq!(spec_video, DomainSpecialty::VideoGeneration);
 }
 
 #[test]
@@ -219,7 +235,7 @@ fn test_score_and_modality_based_domain_detection() {
         Some(&scores_agent),
         ModelModality::Text,
     );
-    assert_eq!(spec_agent, DomainSpecialty::MultiAgent);
+    assert_eq!(spec_agent, DomainSpecialty::SoftwareDev);
 
     // 3. Model without vision keywords, but with Multimodal modality
     let spec_vlm = DomainSpecialty::detect_with_context(
@@ -231,7 +247,7 @@ fn test_score_and_modality_based_domain_detection() {
         None,
         ModelModality::Multimodal,
     );
-    assert_eq!(spec_vlm, DomainSpecialty::VisionCreative);
+    assert_eq!(spec_vlm, DomainSpecialty::VisionVlm);
 
     // 4. Model without voice keywords, but with AudioSpeech modality
     let spec_audio = DomainSpecialty::detect_with_context(
@@ -244,4 +260,38 @@ fn test_score_and_modality_based_domain_detection() {
         ModelModality::AudioSpeech,
     );
     assert_eq!(spec_audio, DomainSpecialty::VoiceSpeech);
+
+    // 5. Specialized scientific & engineering domains stay isolated from general grab-bag LLMs
+    assert_eq!(
+        DomainSpecialty::detect("google/medgemma-4b-it", "medgemma 4b it", Some("image-text-to-text"), &["medical".into()], ""),
+        DomainSpecialty::MedicalHealth
+    );
+    assert_eq!(
+        DomainSpecialty::detect("OpenMed/OpenMed-NER-ChemicalDetect-PubMed-335M", "ChemicalDetect", None, &["chemistry".into()], ""),
+        DomainSpecialty::ChemistryMaterials
+    );
+    assert_eq!(
+        DomainSpecialty::detect("mradermacher/VeriReason-Qwen2.5-7b-RTLCoder-Verilog", "VeriReason Verilog", None, &["verilog".into()], ""),
+        DomainSpecialty::PhysicsEngineering
+    );
+    assert_eq!(
+        DomainSpecialty::detect("openvla/openvla-7b", "openvla 7b", Some("robotics"), &["robotics".into()], ""),
+        DomainSpecialty::RoboticsVla
+    );
+    assert_eq!(
+        DomainSpecialty::detect("empero-ai/Qwythos-9B-Claude-Mythos-5-1M-GGUF", "Qwythos 9B", None, &["cybersecurity".into(), "biomedical".into(), "reasoning".into()], ""),
+        DomainSpecialty::General
+    );
+    assert_eq!(
+        DomainSpecialty::detect("Audio-Music/YuE2-3B-GGUF", "YuE2 3B", Some("text-to-audio"), &["music".into()], ""),
+        DomainSpecialty::SongVocals
+    );
+    assert_eq!(
+        DomainSpecialty::detect("facebook/musicgen-medium", "musicgen medium", Some("text-to-audio"), &[], ""),
+        DomainSpecialty::MusicCreation
+    );
+    assert_eq!(
+        DomainSpecialty::detect("perplexity/sonar-pro-search", "Perplexity Sonar Search", None, &[], ""),
+        DomainSpecialty::WebSearch
+    );
 }

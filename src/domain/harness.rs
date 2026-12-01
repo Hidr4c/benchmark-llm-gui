@@ -1,10 +1,13 @@
 use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
+use crate::domain::harness_theme::HarnessTheme;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 pub enum HarnessCategory {
+    #[default]
     CliAgent,
     IdeExtension,
+    PipelineWorkflow,
     ResearchScaffold,
 }
 
@@ -15,6 +18,8 @@ impl HarnessCategory {
             (Self::CliAgent, false) => "Terminal / CLI Agent",
             (Self::IdeExtension, true) => "Extension IDE (VS Code / JetBrains)",
             (Self::IdeExtension, false) => "IDE Extension (VS Code / JetBrains)",
+            (Self::PipelineWorkflow, true) => "Suite / Workflow / Nodes",
+            (Self::PipelineWorkflow, false) => "Workflow / Suite / Nodes",
             (Self::ResearchScaffold, true) => "Harnais Benchmark / Scaffold",
             (Self::ResearchScaffold, false) => "Benchmark Scaffold",
         }
@@ -24,6 +29,7 @@ impl HarnessCategory {
         match self {
             Self::CliAgent => "cli_agent",
             Self::IdeExtension => "ide_extension",
+            Self::PipelineWorkflow => "pipeline_workflow",
             Self::ResearchScaffold => "research_scaffold",
         }
     }
@@ -32,13 +38,14 @@ impl HarnessCategory {
         match s {
             "cli_agent" => Self::CliAgent,
             "ide_extension" => Self::IdeExtension,
+            "pipeline_workflow" => Self::PipelineWorkflow,
             _ => Self::ResearchScaffold,
         }
     }
 }
 
 /// Individual benchmark observation for a (Harness, Model) pair.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub struct HarnessRun {
     pub harness_name: String,
     pub harness_org: String,
@@ -49,15 +56,19 @@ pub struct HarnessRun {
     pub cost_usd: Option<f32>,
     pub date: String,
     pub source_url: String,
+    #[serde(default)]
+    pub theme: HarnessTheme,
 }
 
-/// Dynamic profile for an AI coding harness combining GitHub & live benchmarks.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+/// Dynamic profile for an AI harness combining GitHub & live benchmarks across model themes.
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub struct HarnessProfile {
     pub name: String,
     pub repo_slug: String,
     pub org: String,
     pub category: HarnessCategory,
+    #[serde(default)]
+    pub theme: HarnessTheme,
     pub url: String,
     pub license: String,
     pub stars: u64,
@@ -66,6 +77,26 @@ pub struct HarnessProfile {
     pub avg_score_pct: Option<f32>,
     pub runs_count: usize,
     pub description: String,
+}
+
+impl HarnessProfile {
+    /// Returns `true` if this harness natively supports `target` (either primary theme or multi-domain creative Comfy pipeline).
+    pub fn matches_theme(&self, target: HarnessTheme) -> bool {
+        if self.theme == target {
+            return true;
+        }
+        if self.category == HarnessCategory::PipelineWorkflow
+            && matches!(target, HarnessTheme::Image | HarnessTheme::Video | HarnessTheme::ThreeD | HarnessTheme::Audio | HarnessTheme::Multimodal)
+        {
+            let txt = format!("{} {} {}", self.name, self.repo_slug, self.description).to_lowercase();
+            return txt.contains("comfyui")
+                || txt.contains("comfy-desktop")
+                || txt.contains("comfy-org")
+                || txt.contains("workflow_templates")
+                || (self.theme == HarnessTheme::Multimodal && (txt.contains("diffusion") || txt.contains("creative") || txt.contains("multimodal")));
+        }
+        false
+    }
 }
 
 /// Side-by-side comparison of different harnesses tested on the exact same base model.

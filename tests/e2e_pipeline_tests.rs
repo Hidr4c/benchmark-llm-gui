@@ -11,6 +11,7 @@ use benchmark_llm_gui::domain::runtime::LocalRuntimeProfile;
 use benchmark_llm_gui::domain::runtime_optimizer::compute_optimal_runtime_plan;
 use benchmark_llm_gui::domain::simulator::{GpuTier, HardwareRigConfig};
 use benchmark_llm_gui::domain::simulator_ranker::{rank_compatible_models, SimTableSort};
+use benchmark_llm_gui::domain::source_leaderboard::SourceLeaderboardsData;
 use benchmark_llm_gui::domain::table_preferences::{TableColumnId, TablePreferences};
 use benchmark_llm_gui::domain::traits::{IBenchmarkRepository, IEcosystemRepository};
 use benchmark_llm_gui::infrastructure::repository::sqlite_ecosystem_repo::SqliteEcosystemRepository;
@@ -59,24 +60,24 @@ fn build_e2e_catalog() -> (Vec<ModelBenchmark>, HarnessSnapshotData, Vec<LocalRu
             HarnessProfile {
                 name: "Cline".into(), repo_slug: "cline/cline".into(), org: "Cline".into(), category: HarnessCategory::IdeExtension,
                 url: "https://github.com/cline/cline".into(), license: "Apache-2.0".into(), stars: 71000, last_updated: "2026-11-10".into(),
-                best_score_pct: Some(68.5), avg_score_pct: Some(60.2), runs_count: 4, description: "Autonomous IDE coding agent".into(),
+                best_score_pct: Some(68.5), avg_score_pct: Some(60.2), runs_count: 4, description: "Autonomous IDE coding agent".into(), ..Default::default()
             },
             HarnessProfile {
                 name: "OpenCode".into(), repo_slug: "anomalyco/opencode".into(), org: "OpenCode".into(), category: HarnessCategory::CliAgent,
                 url: "https://github.com/anomalyco/opencode".into(), license: "MIT".into(), stars: 227000, last_updated: "2026-11-12".into(),
-                best_score_pct: Some(59.6), avg_score_pct: Some(52.4), runs_count: 4, description: "Open-source CLI coding harness".into(),
+                best_score_pct: Some(59.6), avg_score_pct: Some(52.4), runs_count: 4, description: "Open-source CLI coding harness".into(), ..Default::default()
             },
         ],
         runs: vec![
             HarnessRun {
                 harness_name: "Cline".into(), harness_org: "Cline".into(), model_name: "glm-5.2".into(),
                 model_key: normalize_base_model_key("glm-5.2"), suite: "Terminal-Bench (cline-medium)".into(),
-                score_pct: 68.5, cost_usd: None, date: "2026-06".into(), source_url: "https://github.com/cline/benchmark-results".into(),
+                score_pct: 68.5, cost_usd: None, date: "2026-06".into(), source_url: "https://github.com/cline/benchmark-results".into(), ..Default::default()
             },
             HarnessRun {
                 harness_name: "OpenCode".into(), harness_org: "OpenCode".into(), model_name: "GLM 5.2".into(),
                 model_key: normalize_base_model_key("GLM 5.2"), suite: "Terminal-Bench (opencode-medium)".into(),
-                score_pct: 59.6, cost_usd: None, date: "2026-06".into(), source_url: "https://github.com/cline/benchmark-results".into(),
+                score_pct: 59.6, cost_usd: None, date: "2026-06".into(), source_url: "https://github.com/cline/benchmark-results".into(), ..Default::default()
             },
         ],
     };
@@ -138,7 +139,13 @@ fn e2e_persistence_simulator_optimizer_and_headless_ui_pipeline() {
     rig.ram_gb = 32.0;
     let sim = rig.simulate();
     let compatible = rank_compatible_models(&loaded_models, &rig, &sim, &filters.sources, SimTableSort::Score, true);
-    assert_eq!(compatible.len(), 3); // Qwen3 8B + TRELLIS.2 + Wan 2.2 fit inside total VRAM+RAM budget; Qwen4 cloud excluded
+    assert_eq!(compatible.len(), 2); // Qwen3 8B + TRELLIS.2 fit cleanly in 11.4 GB usable VRAM; 11.8 GB Wan 2.2 & cloud excluded
+
+    let mut rig_16g = HardwareRigConfig::from_platform(HardwarePlatform::Gpu16Gb);
+    rig_16g.vram_gb = 16.0;
+    rig_16g.ram_gb = 32.0;
+    let compatible_16g = rank_compatible_models(&loaded_models, &rig_16g, &rig_16g.simulate(), &filters.sources, SimTableSort::Score, true);
+    assert_eq!(compatible_16g.len(), 3); // 16 GB VRAM fits Qwen3 8B + TRELLIS.2 + Wan 2.2 cleanly
     let plan = compute_optimal_runtime_plan(&loaded_models[0], &rig, &sim);
     assert_eq!(plan.gpu_offload_pct, 100);
     assert!(plan.recommended_ctx >= 16_384);
@@ -151,17 +158,11 @@ fn e2e_persistence_simulator_optimizer_and_headless_ui_pipeline() {
     let mut contact_open = false;
     let mut updater = UpdaterState::new(Arc::new(GitHubReleaseAdapter::new("Hidr4c", "benchmark-llm-gui")));
 
+    let empty_boards = SourceLeaderboardsData::default();
     for lang in [Language::French, Language::English] {
         for tab in [AppTab::Table, AppTab::Simulator, AppTab::Harnesses, AppTab::Runtimes, AppTab::Sources] {
-            let mut active_tab = tab;
-            let mut cur_lang = lang;
-            let mut trig_sync = false;
-            let mut trig_snap = None;
-            let mut trig_tour = false;
-            let mut trig_auto = false;
-            let mut trig_exp = false;
-            let mut eco_sync = false;
-
+            let (mut active_tab, mut cur_lang, mut trig_sync, mut trig_snap, mut trig_tour, mut trig_auto, mut trig_exp, mut eco_sync) =
+                (tab, lang, false, None, false, false, false, false);
             let mut raw_input = egui::RawInput::default();
             raw_input.screen_rect = Some(egui::Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(1280.0, 800.0)));
             let output = ctx.run(raw_input, |ctx| {
@@ -175,10 +176,10 @@ fn e2e_persistence_simulator_optimizer_and_headless_ui_pipeline() {
                 });
                 egui::CentralPanel::default().show(ctx, |ui| match active_tab {
                     AppTab::Table => render_table(ui, &loaded_models, &all_indices, &mut filters, &mut selected_id, cur_lang),
-                    AppTab::Simulator => render_simulator_view(ui, &mut rig, None, &loaded_models, &filters, &mut selected_id, cur_lang),
+                    AppTab::Simulator => render_simulator_view(ui, &mut rig, None, &loaded_models, &loaded_harnesses, &loaded_runtimes, &filters, &mut selected_id, false, &mut eco_sync, cur_lang),
                     AppTab::Harnesses => render_harnesses_view(ui, &loaded_harnesses, false, &mut eco_sync, cur_lang),
                     AppTab::Runtimes => render_runtimes_view(ui, &loaded_runtimes, false, &mut eco_sync, cur_lang),
-                    AppTab::Sources => render_sources_view(ui, cur_lang),
+                    AppTab::Sources => render_sources_view(ui, &loaded_models, &empty_boards, &mut selected_id, cur_lang),
                     _ => {}
                 });
             });
@@ -211,7 +212,7 @@ fn e2e_empty_states_search_and_hardware_switch_stability() {
         let _ = ctx.run(raw_input, |ctx| {
             egui::CentralPanel::default().show(ctx, |ui| {
                 render_table(ui, &empty_models, &[], &mut filters, &mut selected_id, Language::French);
-                render_simulator_view(ui, &mut rig, None, &empty_models, &filters, &mut selected_id, Language::English);
+                render_simulator_view(ui, &mut rig, None, &empty_models, &empty_harnesses, &empty_runtimes, &filters, &mut selected_id, false, &mut eco_sync, Language::English);
                 render_harnesses_view(ui, &empty_harnesses, false, &mut eco_sync, Language::French);
                 render_runtimes_view(ui, &empty_runtimes, false, &mut eco_sync, Language::English);
             });
@@ -231,7 +232,7 @@ fn e2e_empty_states_search_and_hardware_switch_stability() {
         egui::CentralPanel::default().show(ctx, |ui| {
             render_harnesses_view(ui, &harnesses, false, &mut eco_sync, Language::French);
             render_runtimes_view(ui, &runtimes, false, &mut eco_sync, Language::French);
-            render_simulator_view(ui, &mut rig, None, &models, &filters, &mut selected_id, Language::French);
+            render_simulator_view(ui, &mut rig, None, &models, &harnesses, &runtimes, &filters, &mut selected_id, false, &mut eco_sync, Language::French);
         });
     });
     assert!(!out.shapes.is_empty());
