@@ -261,7 +261,7 @@ impl eframe::App for BenchmarkApp {
                     }
                     AppTab::Simulator => {
                         let mut eco_sync_req = false;
-                        egui::ScrollArea::vertical().show(ui, |ui| render_simulator_view(ui, &mut self.sim_config, self.detected_hardware.as_ref(), &self.all_models, &self.ecosystem.harnesses, &self.ecosystem.runtimes, &self.filters, &mut self.selected_model_id, self.ecosystem.is_syncing, &mut eco_sync_req, self.language));
+                        render_simulator_view(ui, &mut self.sim_config, self.detected_hardware.as_ref(), &self.all_models, &self.ecosystem.harnesses, &self.ecosystem.runtimes, &self.filters, &mut self.selected_model_id, self.ecosystem.is_syncing, &mut eco_sync_req, self.language);
                         if eco_sync_req { self.ecosystem.spawn_sync(ctx.clone()); }
                         self.tour_state.check_and_update_sim_progress(&self.sim_config);
                     }

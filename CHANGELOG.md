@@ -2,6 +2,14 @@
 
 All notable changes to **LLM Benchmark Explorer** are documented in this file.
 
+## [1.3.1] - 2026-12-01
+
+### Fixed & Improved
+- **Visible Solid Scrollbars & Simulator Bottom Overflow Cue**: Enabled solid, high-contrast scrollbars (`ScrollStyle::solid()`, `bar_width = 10.0`) app-wide and added a clickable bottom overflow banner on the Simulator view (`simulator_view.rs`) that jumps directly to the AI Harnesses & Local Engines section when content extends below the viewport.
+- **Dynamic Full-Height Simulator Eco Tables**: Removed hardcoded `165 px` height caps and `auto_shrink([false, false])` horizontal wrappers from `simulator_eco_tables.rs` and `simulator_runtime_table.rs` so both bottom tables dynamically expand to fill tall windows with zero empty dead space.
+- **Zero Horizontal Clipping on Narrow & Standard Windows**: Raised the side-by-side layout breakpoint to `1320 px` (stacking both bottom tables at full width on `< 1320 px` windows) and calculated proportional column widths across `simulator_eco_tables.rs`, `simulator_runtime_table.rs`, and `simulator_table_view.rs` so `Backends`, `GitHub`, and `Action` (`Cmd`/`Web`) stay unclipped.
+- **Headless Layout Regression Coverage**: Added `test_simulator_eco_tables_fill_tall_window_without_clipping_or_dead_void` verifying both `1180x840` overflow/stacked layout and `1440x1280` side-by-side full-height rendering (121 automated tests total).
+
 ## [1.3.0] - 2026-12-01
 
 ### Added

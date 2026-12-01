@@ -28,14 +28,47 @@ pub fn render_simulator_view(
     lang: Language,
 ) {
     let t = lang.t();
+    let eco = lang.eco();
     let is_fr = lang == Language::French;
 
-    ui.vertical(|ui| {
-        let sim_hdr_rect = ui.available_rect_before_wrap();
-        ui.ctx().memory_mut(|m| {
-            let area = egui::Rect::from_min_size(sim_hdr_rect.min, egui::vec2(sim_hdr_rect.width(), 46.0));
-            m.data.insert_temp(egui::Id::new("tour_target_sim_area"), area);
-        });
+    ui.style_mut().spacing.scroll = {
+        let mut s = egui::style::ScrollStyle::solid();
+        s.bar_width = 10.0;
+        s.handle_min_length = 32.0;
+        s
+    };
+
+    let overflow_key = egui::Id::new("sim_page_has_overflow_below");
+    let jump_key = egui::Id::new("sim_page_jump_eco");
+    let eco_y_key = egui::Id::new("sim_page_eco_top_y");
+    let had_overflow = ui.ctx().memory(|m| m.data.get_temp::<bool>(overflow_key)).unwrap_or(false);
+    let jump_eco = ui.ctx().memory_mut(|m| {
+        let j = m.data.get_temp::<bool>(jump_key).unwrap_or(false);
+        if j { m.data.insert_temp(jump_key, false); }
+        j
+    });
+    let eco_top_y = ui.ctx().memory(|m| m.data.get_temp::<f32>(eco_y_key)).unwrap_or(450.0);
+    let cue_h = if had_overflow { 30.0 } else { 0.0 };
+    let scroll_max_h = (ui.available_height() - cue_h).max(200.0);
+    ui.ctx().memory_mut(|m| m.data.insert_temp(egui::Id::new("sim_viewport_h"), scroll_max_h));
+
+    let mut scroll_area = egui::ScrollArea::vertical()
+        .id_salt("sim_page_vscroll")
+        .max_height(scroll_max_h)
+        .auto_shrink([false, false])
+        .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysVisible);
+    if jump_eco {
+        scroll_area = scroll_area.vertical_scroll_offset(eco_top_y.max(0.0));
+    }
+
+    let scroll_out = scroll_area.show(ui, |ui| {
+        ui.vertical(|ui| {
+            let content_top = ui.cursor().top();
+            let sim_hdr_rect = ui.available_rect_before_wrap();
+            ui.ctx().memory_mut(|m| {
+                let area = egui::Rect::from_min_size(sim_hdr_rect.min, egui::vec2(sim_hdr_rect.width(), 46.0));
+                m.data.insert_temp(egui::Id::new("tour_target_sim_area"), area);
+            });
 
         ui.horizontal_wrapped(|ui| {
             ui.heading(egui::RichText::new(t.sim_title).strong().color(ThemeTokens::TEXT_PRIMARY));
@@ -120,8 +153,38 @@ pub fn render_simulator_view(
             .and_then(|id| all_models.iter().find(|m| &m.id == id))
             .or(active_model);
         ui.add_space(6.0);
+        let used_above = (ui.cursor().top() - content_top).max(0.0);
+        let remaining_h = (scroll_max_h - used_above - 8.0).max(0.0);
+        ui.ctx().memory_mut(|m| {
+            m.data.insert_temp(eco_y_key, used_above);
+            m.data.insert_temp(egui::Id::new("sim_eco_remaining_h"), remaining_h);
+        });
         render_simulator_eco_tables(ui, config, eco_model, harnesses, runtimes, is_eco_syncing, on_eco_sync, lang);
+        });
     });
+
+    let overflow_below = scroll_out.content_size.y - (scroll_out.state.offset.y + scroll_out.inner_rect.height());
+    let show_cue = overflow_below > 18.0;
+    ui.ctx().memory_mut(|m| m.data.insert_temp(overflow_key, show_cue));
+    if show_cue != had_overflow {
+        ui.ctx().request_repaint();
+    }
+    if had_overflow && show_cue {
+        ui.add_space(4.0);
+        let cue_btn = egui::Button::new(
+            egui::RichText::new(eco.sim_scroll_more_below)
+                .strong()
+                .size(11.5)
+                .color(ThemeTokens::CYAN_EDGE),
+        )
+        .fill(ThemeTokens::BG_PANEL)
+        .stroke(egui::Stroke::new(1.0, ThemeTokens::CYAN_EDGE))
+        .min_size(egui::vec2(ui.available_width(), 24.0));
+        if ui.add(cue_btn).on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
+            ui.ctx().memory_mut(|m| m.data.insert_temp(jump_key, true));
+            ui.ctx().request_repaint();
+        }
+    }
 }
 
 fn apply_detected_to_config(config: &mut HardwareRigConfig, hw: &DetectedHardware) {

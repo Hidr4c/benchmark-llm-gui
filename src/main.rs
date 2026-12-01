@@ -149,6 +149,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             visuals.panel_fill = ThemeTokens::BG_APP;
             visuals.override_text_color = Some(ThemeTokens::TEXT_PRIMARY);
             cc.egui_ctx.set_visuals(visuals);
+            cc.egui_ctx.style_mut(|style| {
+                let mut scroll = egui::style::ScrollStyle::solid();
+                scroll.bar_width = 10.0;
+                scroll.handle_min_length = 32.0;
+                style.spacing.scroll = scroll;
+            });
 
             Ok(Box::new(BenchmarkApp::new(repo_box, fetcher)))
         }),

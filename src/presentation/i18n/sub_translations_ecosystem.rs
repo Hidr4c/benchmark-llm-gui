@@ -52,6 +52,7 @@ pub struct EcosystemTranslations {
     pub sim_eco_col_fit: &'static str,
     pub sim_eco_col_rating: &'static str,
     pub sim_eco_col_backends: &'static str,
+    pub sim_scroll_more_below: &'static str,
 
     // AI Harnesses Multi-Domain View
     pub harn_title: &'static str,
@@ -145,6 +146,7 @@ pub const FR_ECOSYSTEM: EcosystemTranslations = EcosystemTranslations {
     sim_eco_col_fit: "Adéquation Config",
     sim_eco_col_rating: "Note",
     sim_eco_col_backends: "Backends",
+    sim_scroll_more_below: "v Plus de contenu en bas : Harnais IA & Moteurs Locaux — Cliquer ou défiler vers le bas v",
 
     harn_title: "Benchmark des Harnais IA Multi-Domaines (Dev, LLM, Image, Vidéo, 3D, Audio)",
     harn_subtitle: "Explorez et filtrez les harnais par thème de modèle : Code Agentique, Orchestration LLM, Vidéo, 3D, Image, Audio et Multimodal.",
@@ -235,6 +237,7 @@ pub const EN_ECOSYSTEM: EcosystemTranslations = EcosystemTranslations {
     sim_eco_col_fit: "Rig Fit",
     sim_eco_col_rating: "Score",
     sim_eco_col_backends: "Backends",
+    sim_scroll_more_below: "v More content below: AI Harnesses & Local Engines — Click or scroll down v",
 
     harn_title: "Multi-Domain AI Harness Benchmarks (Dev, LLM, Image, Video, 3D, Audio)",
     harn_subtitle: "Filter AI harnesses by model domain theme across Agentic Coding, LLM Orchestration, Video, 3D, Image, Audio & Multimodal pipelines.",

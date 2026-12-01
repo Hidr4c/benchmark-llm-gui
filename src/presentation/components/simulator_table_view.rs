@@ -125,23 +125,33 @@ pub fn render_simulator_compatible_table(
                 FilterHeaderCol::sortable(8, eco.sim_col_fit, true),
             ];
 
+            let viewport_h = ui.ctx().memory(|m| m.data.get_temp::<f32>(egui::Id::new("sim_viewport_h"))).unwrap_or(840.0);
+            let body_h = (viewport_h * 0.23).clamp(185.0, 300.0);
+            let tbl_w = ui.available_width();
+            let fixed_w = 54.0 + 78.0 + 68.0 + 66.0 + 66.0 + 72.0 + 82.0 + 96.0 + 28.0;
+            let model_w = (tbl_w - fixed_w).clamp(165.0, 340.0);
+
             ui.push_id("sim_inline_table_scope", |ui| {
-                egui::ScrollArea::horizontal().id_salt("sim_inline_table_scroll").show(ui, |ui| {
-                    TableBuilder::new(ui)
-                        .id_salt("sim_inline_table_builder")
-                        .striped(true)
-                        .resizable(true)
-                        .min_scrolled_height(195.0)
-                        .max_scroll_height(195.0)
-                        .column(Column::exact(64.0).clip(true))
-                        .column(Column::initial(250.0).at_least(165.0).clip(true))
-                        .column(Column::initial(92.0).at_least(74.0).clip(true))
-                        .column(Column::initial(86.0).at_least(68.0).clip(true))
-                        .column(Column::initial(82.0).at_least(66.0).clip(true))
-                        .column(Column::initial(82.0).at_least(66.0).clip(true))
-                        .column(Column::initial(88.0).at_least(70.0).clip(true))
-                        .column(Column::initial(96.0).at_least(76.0).clip(true))
-                        .column(Column::remainder().at_least(125.0))
+                egui::ScrollArea::horizontal()
+                    .id_salt("sim_inline_table_scroll")
+                    .auto_shrink([false, true])
+                    .show(ui, |ui| {
+                        TableBuilder::new(ui)
+                            .id_salt("sim_inline_table_builder")
+                            .auto_shrink([false, true])
+                            .striped(true)
+                            .resizable(true)
+                            .min_scrolled_height(body_h)
+                            .max_scroll_height(body_h)
+                            .column(Column::exact(54.0).clip(true))
+                            .column(Column::initial(model_w).at_least(165.0).clip(true))
+                            .column(Column::initial(78.0).at_least(68.0).clip(true))
+                            .column(Column::initial(68.0).at_least(56.0).clip(true))
+                            .column(Column::initial(66.0).at_least(54.0).clip(true))
+                            .column(Column::initial(66.0).at_least(54.0).clip(true))
+                            .column(Column::initial(72.0).at_least(60.0).clip(true))
+                            .column(Column::initial(82.0).at_least(68.0).clip(true))
+                            .column(Column::remainder().at_least(115.0).clip(true))
                         .header(50.0, |mut h| {
                             for col in headers {
                                 h.col(|ui| {

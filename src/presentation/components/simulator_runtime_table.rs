@@ -19,6 +19,7 @@ pub fn render_best_runtimes_card(
     config: &HardwareRigConfig,
     selected_model: Option<&ModelBenchmark>,
     runtimes: &[LocalRuntimeProfile],
+    body_h: f32,
     is_fr: bool,
     lang: Language,
 ) {
@@ -40,14 +41,13 @@ pub fn render_best_runtimes_card(
         .filter(|(idx, m)| matches_indexed_filters(&col_filters, |c| extract_run_col(c, m, idx + 1, is_fr)))
         .collect();
 
-    let card_w = (ui.available_width() - 4.0).max(260.0);
+    let card_w = (ui.available_width() - 20.0).max(240.0);
     egui::Frame::group(ui.style())
         .fill(ThemeTokens::BG_CARD)
         .stroke(egui::Stroke::new(1.0, ThemeTokens::SUCCESS))
         .inner_margin(8.0)
         .show(ui, |ui| {
-            ui.set_width((card_w - 16.0).max(240.0));
-            ui.set_min_height(225.0);
+            ui.set_width(card_w);
             ui.horizontal_wrapped(|ui| {
                 let unit = if is_fr { "Go" } else { "GB" };
                 let rig_badge = if config.vram_gb <= 0.05 {
@@ -71,25 +71,28 @@ pub fn render_best_runtimes_card(
                 FilterHeaderCol::static_col(6, "Action"),
             ];
 
+            let tbl_w = ui.available_width();
+            let fixed = 34.0 + 48.0 + 50.0 + 86.0 + 58.0;
+            let flex = (tbl_w - fixed).max(240.0);
+            let sw_w = (flex * 0.34).max(85.0);
+            let fit_w = (flex * 0.34).max(85.0);
+            let bk_min = (flex - sw_w - fit_w).max(75.0);
+
             ui.push_id("sim_eco_run_tbl_scope", |ui| {
-                egui::ScrollArea::horizontal()
-                    .id_salt("sim_eco_run_hscroll")
-                    .auto_shrink([false, false])
-                    .show(ui, |ui| {
-                        TableBuilder::new(ui)
-                            .id_salt("sim_eco_run_tbl")
-                            .auto_shrink([false, false])
-                            .striped(true)
-                            .resizable(true)
-                            .min_scrolled_height(165.0)
-                            .max_scroll_height(165.0)
-                            .column(Column::exact(44.0).clip(true))
-                            .column(Column::initial(155.0).at_least(115.0).clip(true))
-                            .column(Column::initial(145.0).at_least(115.0).clip(true))
-                            .column(Column::initial(64.0).at_least(52.0).clip(true))
-                            .column(Column::initial(68.0).at_least(54.0).clip(true))
-                            .column(Column::remainder().at_least(115.0).clip(true))
-                            .column(Column::exact(96.0).clip(true))
+                TableBuilder::new(ui)
+                    .id_salt("sim_eco_run_tbl")
+                    .auto_shrink([false, true])
+                    .striped(true)
+                    .resizable(true)
+                    .min_scrolled_height(body_h)
+                    .max_scroll_height(body_h)
+                    .column(Column::exact(34.0).clip(true))
+                    .column(Column::initial(sw_w).at_least(85.0).clip(true))
+                    .column(Column::initial(fit_w).at_least(85.0).clip(true))
+                    .column(Column::exact(48.0).clip(true))
+                    .column(Column::exact(50.0).clip(true))
+                    .column(Column::remainder().at_least(bk_min.min(80.0)).clip(true))
+                    .column(Column::exact(86.0).clip(true))
                             .header(46.0, |mut h| {
                                 for col in headers {
                                     h.col(|ui| {
@@ -144,7 +147,6 @@ pub fn render_best_runtimes_card(
                                     });
                                 }
                             });
-                    });
             });
         });
 

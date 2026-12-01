@@ -49,22 +49,32 @@ pub fn render_simulator_eco_tables(
         return;
     }
 
-    if ui.available_width() >= 1060.0 {
+    let side_by_side = ui.available_width() >= 1320.0;
+    let remaining_h = ui.ctx().memory(|m| m.data.get_temp::<f32>(egui::Id::new("sim_eco_remaining_h"))).unwrap_or(320.0);
+    let body_h = if side_by_side {
+        (remaining_h - 86.0).clamp(240.0, 640.0)
+    } else if remaining_h >= 620.0 {
+        ((remaining_h - 190.0) * 0.5).clamp(240.0, 480.0)
+    } else {
+        250.0
+    };
+
+    if side_by_side {
         ui.columns(2, |cols| {
             cols[0].push_id("sim_eco_col_harnesses", |ui| {
-                render_best_harnesses_card(ui, config, selected_model, harnesses, is_eco_syncing, on_eco_sync, is_fr, lang);
+                render_best_harnesses_card(ui, config, selected_model, harnesses, body_h, is_eco_syncing, on_eco_sync, is_fr, lang);
             });
             cols[1].push_id("sim_eco_col_runtimes", |ui| {
-                render_best_runtimes_card(ui, config, selected_model, runtimes, is_fr, lang);
+                render_best_runtimes_card(ui, config, selected_model, runtimes, body_h, is_fr, lang);
             });
         });
     } else {
         ui.push_id("sim_eco_col_harnesses_v", |ui| {
-            render_best_harnesses_card(ui, config, selected_model, harnesses, is_eco_syncing, on_eco_sync, is_fr, lang);
+            render_best_harnesses_card(ui, config, selected_model, harnesses, body_h, is_eco_syncing, on_eco_sync, is_fr, lang);
         });
         ui.add_space(8.0);
         ui.push_id("sim_eco_col_runtimes_v", |ui| {
-            render_best_runtimes_card(ui, config, selected_model, runtimes, is_fr, lang);
+            render_best_runtimes_card(ui, config, selected_model, runtimes, body_h, is_fr, lang);
         });
     }
 }
@@ -75,6 +85,7 @@ fn render_best_harnesses_card(
     config: &HardwareRigConfig,
     selected_model: Option<&ModelBenchmark>,
     harnesses: &HarnessSnapshotData,
+    body_h: f32,
     is_eco_syncing: bool,
     on_eco_sync: &mut bool,
     is_fr: bool,
@@ -100,14 +111,13 @@ fn render_best_harnesses_card(
         .filter(|(idx, m)| matches_indexed_filters(&col_filters, |c| extract_harn_col(c, m, idx + 1, is_fr)))
         .collect();
 
-    let card_w = (ui.available_width() - 4.0).max(260.0);
+    let card_w = (ui.available_width() - 20.0).max(240.0);
     egui::Frame::group(ui.style())
         .fill(ThemeTokens::BG_CARD)
         .stroke(egui::Stroke::new(1.0, ThemeTokens::CYAN_EDGE))
         .inner_margin(8.0)
         .show(ui, |ui| {
-            ui.set_width((card_w - 16.0).max(240.0));
-            ui.set_min_height(225.0);
+            ui.set_width(card_w);
             ui.horizontal_wrapped(|ui| {
                 ui.label(egui::RichText::new(eco.sim_eco_harnesses_title).strong().size(12.5).color(ThemeTokens::CYAN_EDGE));
                 ui.label(egui::RichText::new(format!("[{}] {}", target_theme.short_tag(), selected_model.map_or("-", |m| m.name.as_str()))).size(11.0).color(ThemeTokens::harness_theme_color(target_theme)).strong());
@@ -131,25 +141,27 @@ fn render_best_harnesses_card(
                 FilterHeaderCol::static_col(6, "GitHub"),
             ];
 
+            let tbl_w = ui.available_width();
+            let fixed = 34.0 + 54.0 + 58.0 + 50.0 + 58.0 + 58.0;
+            let flex = (tbl_w - fixed).max(180.0);
+            let name_w = (flex * 0.52).max(95.0);
+            let suite_min = (flex - name_w).max(85.0);
+
             ui.push_id("sim_eco_harn_tbl_scope", |ui| {
-                egui::ScrollArea::horizontal()
-                    .id_salt("sim_eco_harn_hscroll")
-                    .auto_shrink([false, false])
-                    .show(ui, |ui| {
-                        TableBuilder::new(ui)
-                            .id_salt("sim_eco_harn_tbl")
-                            .auto_shrink([false, false])
-                            .striped(true)
-                            .resizable(true)
-                            .min_scrolled_height(165.0)
-                            .max_scroll_height(165.0)
-                            .column(Column::exact(44.0).clip(true))
-                            .column(Column::initial(175.0).at_least(120.0).clip(true))
-                            .column(Column::initial(78.0).at_least(58.0).clip(true))
-                            .column(Column::initial(72.0).at_least(58.0).clip(true))
-                            .column(Column::remainder().at_least(130.0).clip(true))
-                            .column(Column::initial(66.0).at_least(54.0).clip(true))
-                            .column(Column::exact(62.0).clip(true))
+                TableBuilder::new(ui)
+                    .id_salt("sim_eco_harn_tbl")
+                    .auto_shrink([false, true])
+                    .striped(true)
+                    .resizable(true)
+                    .min_scrolled_height(body_h)
+                    .max_scroll_height(body_h)
+                    .column(Column::exact(34.0).clip(true))
+                    .column(Column::initial(name_w).at_least(95.0).clip(true))
+                    .column(Column::exact(54.0).clip(true))
+                    .column(Column::exact(58.0).clip(true))
+                    .column(Column::remainder().at_least(suite_min.min(90.0)).clip(true))
+                    .column(Column::exact(50.0).clip(true))
+                    .column(Column::exact(58.0).clip(true))
                             .header(46.0, |mut h| {
                                 for col in headers {
                                     h.col(|ui| {
@@ -206,7 +218,6 @@ fn render_best_harnesses_card(
                                     });
                                 }
                             });
-                    });
             });
         });
 

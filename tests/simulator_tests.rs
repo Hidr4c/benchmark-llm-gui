@@ -257,3 +257,162 @@ fn test_simulator_sliders_render_monotonic_positions() {
     let rel_01 = (rx_small - rx0) / (rx_max - rx0);
     assert!(rel_01 < 0.05, "0.1 GB RAM handle fraction was {rel_01:.3}, must stay near left edge (<0.05)");
 }
+
+#[test]
+fn test_simulator_eco_tables_fill_tall_window_without_clipping_or_dead_void() {
+    use benchmark_llm_gui::domain::harness::{HarnessCategory, HarnessProfile, HarnessSnapshotData};
+    use benchmark_llm_gui::domain::harness_theme::HarnessTheme;
+    use benchmark_llm_gui::domain::model::BenchmarkScores;
+    use benchmark_llm_gui::domain::runtime::LocalRuntimeProfile;
+    use benchmark_llm_gui::presentation::components::simulator_view::render_simulator_view;
+    use benchmark_llm_gui::presentation::i18n::Language;
+    use eframe::egui;
+
+    let models = (1..=8).map(|i| ModelBenchmark {
+        id: format!("org/model-{i}"),
+        name: format!("SimModel {i}"),
+        family: format!("Family{i}"),
+        size_gb: 6.0,
+        vram_rec_gb: 8.0,
+        scores: BenchmarkScores {
+            open_llm: Some(90.0 - i as f32),
+            coding: Some(88.0 - i as f32),
+            average: Some(90.0 - i as f32),
+            ..Default::default()
+        },
+        ..Default::default()
+    }).collect::<Vec<_>>();
+
+    let harnesses = HarnessSnapshotData {
+        profiles: (1..=15).map(|i| HarnessProfile {
+            name: format!("Harness-{i:02}"),
+            repo_slug: format!("org/harness-{i:02}"),
+            org: "org".into(),
+            category: HarnessCategory::CliAgent,
+            theme: HarnessTheme::DevCoding,
+            url: format!("https://github.com/org/harness-{i:02}"),
+            stars: 20_000 - (i as u64 * 400),
+            runs_count: 10,
+            description: format!("Dev harness {i}"),
+            ..Default::default()
+        }).collect(),
+        runs: Vec::new(),
+    };
+
+    let runtimes = (1..=15).map(|i| LocalRuntimeProfile {
+        name: format!("Runtime-{i:02}"),
+        repo_slug: format!("org/runtime-{i:02}"),
+        category: "Desktop Engine".into(),
+        official_url: format!("https://example.org/runtime-{i:02}"),
+        stars: 50_000 - (i as u64 * 500),
+        latest_version: "1.0".into(),
+        last_updated: "2026-11-01".into(),
+        license: "MIT".into(),
+        language: "Rust".into(),
+        platforms: vec!["Windows".into(), "Linux".into()],
+        backends: vec!["CUDA".into(), "Vulkan".into()],
+        supports_desktop_gpu: true,
+        supports_apple_silicon: false,
+        supports_cpu_edge: true,
+        supports_off_grid_mobile: false,
+        measured_avg_tps: Some(80.0 - i as f32),
+        measured_runs: 12,
+        sample_hardware: "RTX 5090".into(),
+        install_cmd: format!("install runtime-{i:02}"),
+        description: format!("Runtime engine {i}"),
+    }).collect::<Vec<_>>();
+
+    let filters = FilterState::default();
+
+    // 1. Standard 1180x840 window: bottom scroll cue appears, clicking jumps down to stacked full-width tables cleanly
+    let ctx_std = egui::Context::default();
+    let mut cfg_std = HardwareRigConfig {
+        mode: SimTargetMode::WorkstationPc,
+        gpu: GpuTier::Rtx5090_32G,
+        vram_gb: 32.0,
+        ram_gb: 64.0,
+        platform: HardwarePlatform::Gpu32Gb,
+        ..Default::default()
+    };
+    let mut sel_std = Some("org/model-1".to_string());
+    let mut dummy_sync = false;
+    let mut cue_pos = None;
+    for _ in 0..3 {
+        let mut raw = egui::RawInput::default();
+        raw.screen_rect = Some(egui::Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(1180.0, 840.0)));
+        let out = ctx_std.run(raw, |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| {
+                render_simulator_view(ui, &mut cfg_std, None, &models, &harnesses, &runtimes, &filters, &mut sel_std, false, &mut dummy_sync, Language::French);
+            });
+        });
+        for sh in &out.shapes {
+            if let egui::epaint::Shape::Text(t) = &sh.shape {
+                if t.galley.text().contains("Harnais IA & Moteurs Locaux") {
+                    cue_pos = Some(t.pos);
+                }
+            }
+        }
+    }
+    let cue_hit = cue_pos.expect("Bottom overflow scroll cue must appear at 1180x840");
+    let mut scrolled_out = None;
+    for frame_idx in 0..2 {
+        let mut raw = egui::RawInput::default();
+        raw.screen_rect = Some(egui::Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(1180.0, 840.0)));
+        if frame_idx == 0 {
+            let p = egui::pos2(cue_hit.x + 12.0, cue_hit.y + 4.0);
+            raw.events = vec![
+                egui::Event::PointerMoved(p),
+                egui::Event::PointerButton { pos: p, button: egui::PointerButton::Primary, pressed: true, modifiers: egui::Modifiers::NONE },
+                egui::Event::PointerButton { pos: p, button: egui::PointerButton::Primary, pressed: false, modifiers: egui::Modifiers::NONE },
+            ];
+        }
+        scrolled_out = Some(ctx_std.run(raw, |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| {
+                render_simulator_view(ui, &mut cfg_std, None, &models, &harnesses, &runtimes, &filters, &mut sel_std, false, &mut dummy_sync, Language::French);
+            });
+        }));
+    }
+    let shapes_std = &scrolled_out.unwrap().shapes;
+    let max_x_std = |needle: &str| -> Option<f32> {
+        shapes_std.iter().filter_map(|sh| {
+            if let egui::epaint::Shape::Text(t) = &sh.shape {
+                if t.galley.text() == needle { return Some(t.pos.x + t.galley.size().x); }
+            }
+            None
+        }).next()
+    };
+    let h_btn_x = max_x_std("GitHub").expect("Stacked Harnesses table GitHub header must render");
+    let r_btn_x = max_x_std("Web").expect("Stacked Runtimes table Web button must render");
+    assert!(h_btn_x <= 1180.0 && r_btn_x <= 1180.0, "Stacked action columns must fit without clipping: GitHub={h_btn_x}, Web={r_btn_x}");
+
+    // 2. Tall wide 1440x1280 window: side-by-side tables expand beyond 165px (>=10 rows visible) with zero horizontal clipping
+    let ctx_wide = egui::Context::default();
+    let mut cfg_wide = cfg_std.clone();
+    let mut sel_wide = Some("org/model-1".to_string());
+    let mut last_wide = None;
+    for _ in 0..3 {
+        let mut raw = egui::RawInput::default();
+        raw.screen_rect = Some(egui::Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(1440.0, 1280.0)));
+        last_wide = Some(ctx_wide.run(raw, |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| {
+                render_simulator_view(ui, &mut cfg_wide, None, &models, &harnesses, &runtimes, &filters, &mut sel_wide, false, &mut dummy_sync, Language::French);
+            });
+        }));
+    }
+    let shapes_wide = &last_wide.unwrap().shapes;
+    let mut texts_wide: Vec<(String, f32, f32)> = Vec::new();
+    for sh in shapes_wide {
+        if let egui::epaint::Shape::Text(t) = &sh.shape {
+            texts_wide.push((t.galley.text().to_string(), t.pos.x, t.pos.x + t.galley.size().x));
+        }
+    }
+    let h_hdr = texts_wide.iter().find(|(s, _, _)| s.contains("Meilleurs Harnais IA")).map(|t| t.1);
+    let r_hdr = texts_wide.iter().find(|(s, _, _)| s.contains("Meilleurs Moteurs & Apps")).map(|t| t.1);
+    assert!(h_hdr.is_some() && r_hdr.is_some() && (r_hdr.unwrap() - h_hdr.unwrap()).abs() > 300.0, "Expected side-by-side layout at 1440px width");
+    assert!(texts_wide.iter().any(|(s, _, _)| s == "Harness-10"), "Tall viewport must show >=10 harness rows dynamically");
+    assert!(texts_wide.iter().any(|(s, _, _)| s == "Runtime-10"), "Tall viewport must show >=10 runtime rows dynamically");
+    let gh_end = texts_wide.iter().find(|(s, _, _)| s == "GitHub").map(|t| t.2).expect("Side-by-side GitHub col missing");
+    let web_end = texts_wide.iter().find(|(s, _, _)| s == "Web").map(|t| t.2).expect("Side-by-side Web col missing");
+    assert!(gh_end <= 730.0, "Harnesses GitHub column must fit cleanly inside left half (end={gh_end})");
+    assert!(web_end <= 1440.0, "Runtimes Action column must fit cleanly inside right half without clipping (end={web_end})");
+}
